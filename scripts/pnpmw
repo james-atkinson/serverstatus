@@ -3,13 +3,22 @@ set -euo pipefail
 
 PNPM_VERSION="${PNPM_VERSION:-12.23.0}"
 
-# Only use a runner that actually works: a stale corepack shim left over from an
-# older Node can be on PATH but unable to launch pnpm 11+ (which is pure ESM).
-if command -v pnpm >/dev/null 2>&1 && pnpm --version >/dev/null 2>&1; then
+PNPM_MAJOR="${PNPM_VERSION%%.*}"
+
+# Only use a runner that works AND is the pinned major version. Older pnpm
+# installs (e.g. Homebrew's) can't read the pnpm 12 lockfile, and a stale
+# corepack shim from an older Node can't launch pnpm 11+ at all.
+runs_pinned_major() {
+  local version
+  version="$("$@" --version 2>/dev/null)" || return 1
+  [[ "${version%%.*}" == "${PNPM_MAJOR}" ]]
+}
+
+if command -v pnpm >/dev/null 2>&1 && runs_pinned_major pnpm; then
   exec pnpm "$@"
 fi
 
-if command -v corepack >/dev/null 2>&1 && corepack pnpm --version >/dev/null 2>&1; then
+if command -v corepack >/dev/null 2>&1 && runs_pinned_major corepack pnpm; then
   exec corepack pnpm "$@"
 fi
 
