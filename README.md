@@ -91,8 +91,9 @@ old file, and click **Connect Plex** once, unless `PLEX_TOKEN` is set in `.env`.
 pnpm test
 ```
 
-Backend tests use Node's built-in test runner (`backend/tests/`). The frontend
-has no tests yet.
+Backend tests use Node's built-in test runner (`backend/tests/`). Frontend tests
+use vitest (`frontend/src/**/*.test.js`). They cover formatting, polling, and a
+WCAG AA contrast check of the theme colors in `frontend/src/styles/tokens.css`.
 
 ## Production
 

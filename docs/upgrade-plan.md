@@ -61,6 +61,15 @@ _Drafted 2026-11-27 against commit `4863c37`._
   - **Files and headers:** DB files are `0600`, a new data dir is `0700`, and `x-powered-by` is disabled.
   - 72 tests pass.
 
+- **Phase 6 done** (2026-11-27). Slate redesign and component split.
+  - `App.vue` is now layout plus shared resources. Each card (`AppHeader`, `SystemTiles`, `ServicesCard`, `NetworkCard`, `StorageCard`, `PlexCard` + `PlexActivity`, `MediaCard`) fetches through `useResource` and shows its own loading, error and stale-data states. Primitives live in `components/ui/`.
+  - Polling is `utils/poller.js` (no overlapping runs, pauses while the tab is hidden, aborts on unmount) wrapped by `composables/useResource.js`, rather than a separate `usePolling`.
+  - Header pill summarises down services, failing pings and disks at 90% or more, and links to the first problem. Network history has a 24h / 7d / 30d switch (remembered). Sparklines place points by time, break at gaps and failed buckets, and have hover readouts and screen-reader summaries.
+  - Connect Plex stops on approval, expiry, a 404 for the PIN, or 10 minutes. Plex now-playing and history only poll while Plex is connected.
+  - Layout differs a little from the sketch: Services and Storage stack beside Network, Plex is full width (history in two columns when nothing is playing), then Media. `PosterRow` covers `PosterItem`. TMDB posters load at w342 instead of the original files.
+  - Light `--accent-soft` is `#e8f7f1` so the green pill passes AA. `src/styles/tokens.test.js` checks every text/background pairing in both themes.
+  - 55 frontend tests (`pnpm test` runs both suites) and 72 backend tests pass. Checked in the browser against the live servers at 1440, 768 and 375 px in both themes, with no horizontal scroll. Chart gaps were checked with synthetic history; now-playing and the connect flow with mocked responses.
+
 ---
 
 ## Current → target versions
@@ -160,19 +169,90 @@ _Drafted 2026-11-27 against commit `4863c37`._
 - **Auth (decided: LAN only).** Add optional Basic auth, off unless `DASHBOARD_USER`/`DASHBOARD_PASSWORD` are set. Document in the README that the dashboard must not be port-forwarded. The CORS and art-proxy fixes are still required: on a LAN, any web page open in your browser can still reach the dashboard.
 - Write the data file with mode `0600`: it stores Plex tokens.
 
-## Phase 6: Frontend refactor
+## Phase 6: Frontend refactor and Slate redesign
 
-- Split the 678-line `App.vue` into cards (`SystemHealthCard`, `ServicesCard`, `NetworkCard`, `MediaCard`, `PlexCard`), a shared `Sparkline.vue` (the speed and ping charts are duplicated markup), and `utils/format.js` (unit-tested with vitest).
-- `usePolling(fn, ms)` composable:
-  - pauses when the tab is hidden (`visibilitychange`)
+Chosen direction (2026-11-27): **Slate**. Calm graphite surfaces, one teal accent, rounded cards, and status shown as dot plus text. Media keeps Cinema's now-playing card. The redesign and the component split happen together, so the old 678-line `App.vue` is never restyled in place.
+
+### Design system (`frontend/src/styles/`)
+
+- **Tokens** (`tokens.css`): every color, radius and spacing value lives here as a CSS custom property, defined for dark (the default) and light.
+
+  | Token | Dark | Light | Use |
+  |---|---|---|---|
+  | `--bg` | `#15181d` | `#f4f5f7` | Page |
+  | `--surface` | `#1d2128` | `#ffffff` | Cards |
+  | `--surface-2` | `#242932` | `#f0f2f5` | Tiles, chips, inputs |
+  | `--border` | `#2a2f37` | `#e1e4e8` | Hairlines |
+  | `--text` | `#e6e8eb` | `#1b1f24` | Body |
+  | `--muted` | `#8b929c` | `#5a6270` | Labels, metadata |
+  | `--accent` | `#3ccf9e` | `#0b7d5b` | Links, focus, charts, "up" |
+  | `--warn` | `#e8b04a` | `#8f5d00` | Slow / degraded |
+  | `--bad` | `#ef6b6b` | `#b83737` | Down / errors |
+
+  - Radius: 10 px cards, 6 px controls, pills for chips.
+  - Spacing scale: 4 / 8 / 12 / 16 / 24 / 32.
+  - Light-mode values are chosen to pass WCAG AA (4.5:1) for text on `--surface`. This gets checked during the build.
+- **Type:** the system UI stack (`system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`), so there's no font download. `font-variant-numeric: tabular-nums` keeps numbers from jumping as they update. Sizes: 12 / 13 / 15 / 20 / 28 px; weights 400 and 500 only.
+- **Theme:** follows `prefers-color-scheme` by default. The header toggle cycles System → Dark → Light and remembers the choice in `localStorage`. An inline script in `index.html` applies it before first paint, so there's no flash.
+- **Motion:** only 150 ms color/opacity transitions, and none under `prefers-reduced-motion`.
+
+### Layout
+
+```
+┌ Header: Server status · host · overall pill ("All systems up" / "2 issues") · updated 10:43 · theme ┐
+├ Metric tiles: CPU · Memory · Load · Uptime · Disk I/O · Network ──────────────────────────────────┤
+├ Services (grid of status rows) ───────────┬ Network (speed test + ping sparklines) ───────────────┤
+├ Storage (filesystem bars, monitored paths)┴───────────────────────────────────────────────────────┤
+├ Media: Plex now-playing hero · Recently added (TV, Movies) · Coming soon (TV, Movies) poster rows ┤
+└ Plex history list ──────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Responsive:** 12-column grid at ≥1200 px, 2 columns at ≥768 px, and a single column on phones (16 px gutters, no horizontal scroll). Poster rows scroll horizontally on small screens.
+- **Overall status pill:** counts services that are down, ping targets that are failing, and filesystems at 90% or more. It's green when everything is fine, amber for "degraded", and red when something is down. It links to the first problem.
+
+### Components (`frontend/src/components/`)
+
+- **Primitives:** `Card` (title, optional action slot, plus loading/error/empty states), `MetricTile`, `StatusDot` (always paired with a text label, so status isn't shown by color alone), `StatusPill`, `ProgressBar`, `Sparkline` (shared by the ping and speed charts), `PosterRow` / `PosterItem`, `Skeleton`.
+- **Cards:** `AppHeader`, `SystemTiles`, `ServicesCard`, `NetworkCard` (latest speed test + `Check now`, ping charts per target), `StorageCard`, `MediaCard`, `PlexCard` (now-playing hero, history list, Connect Plex flow).
+- **Composables:** `usePolling(fn, ms)` and `useTheme()`.
+- **Utils:** `utils/format.js` (bytes, rates, durations, relative dates), unit-tested with vitest.
+
+### Behavior fixes folded in
+
+- **`usePolling`:**
+  - pauses while the tab is hidden and refreshes on return
   - aborts in-flight requests on unmount
   - never overlaps runs
-  - cleans up its timer (today's `setInterval` is never cleared)
-- **Per-widget loading and errors.** The current `Promise.all` means one failing endpoint blanks the entire dashboard.
-- **Per-widget polling rates** instead of 9 requests every 30 s: system ~10 s, Plex now-playing ~15 s, services 60 s, network history and media 5 min. Fetch configured services once.
-- **Charts:** position points by timestamp instead of index, so outages show as gaps. Fix the "30 Day" labels so they match the data. Compute the y-max from the visible data only.
-- Default the theme from `prefers-color-scheme`.
-- Optional: ESLint 10 flat config + `eslint-plugin-vue`. TypeScript isn't worth it at this size; `// @ts-check` + JSDoc is enough.
+  - clears its timer
+- **Per-card fetching, loading and errors:** one failing endpoint shows an error in its own card, not a blank dashboard.
+- **Per-card refresh rates:**
+
+  | Card | Every |
+  |---|---|
+  | System tiles | 15 s (matches the backend sample) |
+  | Plex now-playing | 15 s |
+  | Services and current ping | 60 s |
+  | Network history and media | 5 min |
+  | Configured services | once |
+
+- **`Sparkline`:**
+  - places points by timestamp, so outages show as gaps
+  - takes its y-max from the visible data
+  - labels the range it actually shows
+  - has an accessible text summary, e.g. "Ping 8.8.8.8, 35 ms average, 100% up over 30 days"
+- **Connect Plex:** stops polling when the PIN expires, the server answers 404 (unknown PIN, e.g. after a restart) or after 10 minutes, then shows "Code expired, try again".
+- **Placeholders:** missing artwork uses one shared placeholder (a token-colored SVG) instead of three inline data URIs.
+
+### Build order
+
+1. Tokens, base styles, theme handling and the `Card` / `MetricTile` / `StatusDot` primitives. Then a screenshot review of the shell in both themes before going further.
+2. `usePolling`, `useTheme` and `utils/format.js`, with vitest tests.
+3. Move each card out of `App.vue` one at a time, restyled, checking each in the browser against the live servers.
+4. `Sparkline`, then the media and Plex cards.
+5. A responsive, accessibility and contrast pass (desktop, tablet and 375 px phone widths, both themes).
+6. Replace `StatusCard.vue` and the old `style.css`. Then a final screenshot review.
+
+Optional: ESLint 10 flat config + `eslint-plugin-vue`. TypeScript isn't worth it at this size; `// @ts-check` + JSDoc is enough.
 
 ## Phase 7: Deploy & docs
 
