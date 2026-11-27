@@ -427,13 +427,8 @@ let plexPollTimer = null;
 const theme = ref(localStorage.getItem("theme") || "dark");
 
 const themeLabel = computed(() => (theme.value === "dark" ? "Dark" : "Light"));
-const plexServiceUrl = computed(() => {
-  if (plexAuth.value?.serverUrl) return plexAuth.value.serverUrl;
-  const plexService = (services.value || []).find(
-    (svc) => (svc.serviceName ?? svc.name)?.toLowerCase() === "plex"
-  );
-  return plexService?.appUrl || plexService?.url || null;
-});
+// The Plex server's own URL only serves the XML API, so link to Plex Web instead.
+const plexServiceUrl = "https://app.plex.tv/desktop";
 const visibleServices = computed(() =>
   (services.value || []).filter((svc) => (svc.serviceName ?? svc.name)?.toLowerCase() !== "plex")
 );
