@@ -70,6 +70,26 @@ _Drafted 2026-11-27 against commit `4863c37`._
   - Light `--accent-soft` is `#e8f7f1` so the green pill passes AA. `src/styles/tokens.test.js` checks every text/background pairing in both themes.
   - 55 frontend tests (`pnpm test` runs both suites) and 72 backend tests pass. Checked in the browser against the live servers at 1440, 768 and 375 px in both themes, with no horizontal scroll. Chart gaps were checked with synthetic history; now-playing and the connect flow with mocked responses.
 
+- **Phase 7 done** (2026-11-27). Deploy script and docs.
+  - `deploy-ubuntu.sh`:
+    - `grep -q` replaces `rg`, so `PORT=` is no longer appended on every deploy.
+    - Installs use `--frozen-lockfile`.
+    - The env file is made `0600`.
+    - The data directory and port come from the app's own config.
+    - After the restart, the script waits until the dashboard answers (a 401 counts when login is on).
+  - systemd unit:
+    - `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=read-only`, `ReadWritePaths=<data dir>` and `PrivateTmp`, with capabilities limited to port binding and ping.
+    - It no longer uses `EnvironmentFile=`: the app reads the file through the new `ENV_FILE` variable, so systemd's and Node's different `.env` parsing rules can't disagree.
+  - A malformed `MONITORED_FILESYSTEM_PATHS` now logs a warning instead of silently falling back to the defaults.
+  - `docs/deploy-systemd.md` is rewritten around the script, and the README Production section is updated.
+  - Verified locally:
+    - shell syntax
+    - frozen install
+    - the config readout for relative and absolute `SQLITE_PATH`
+    - the `ENV_FILE` errors and precedence
+    - 72 backend tests
+  - **Not yet run on the server:** the unit itself needs a real deploy to confirm (`systemd-analyze security media-server-status` shows the hardening score).
+
 ---
 
 ## Current → target versions

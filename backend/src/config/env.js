@@ -4,11 +4,21 @@ import { APP_DEFAULTS, SERVICE_DEFAULTS } from "./defaults.js";
 
 // Resolved from this file, not the working directory, so the same files load
 // whether the server is started from the repo root or from backend/.
-// Variables already set in the environment (e.g. systemd's EnvironmentFile,
-// or PORT=3001 in dev) win: loadEnvFile never overwrites them, and the first
-// file to define a key wins over later ones.
+// ENV_FILE (set by the systemd unit when a custom path is used) is read first.
+// Variables already set in the environment (e.g. PORT=3001 in dev) win:
+// loadEnvFile never overwrites them, and the first file to define a key wins
+// over later ones.
 const backendDir = path.resolve(import.meta.dirname, "../..");
-const envCandidates = [path.resolve(backendDir, "../.env"), path.resolve(backendDir, ".env")];
+
+if (process.env.ENV_FILE && !fs.existsSync(process.env.ENV_FILE)) {
+  throw new Error(`ENV_FILE points to a missing file: ${process.env.ENV_FILE}`);
+}
+
+const envCandidates = [
+  process.env.ENV_FILE,
+  path.resolve(backendDir, "../.env"),
+  path.resolve(backendDir, ".env")
+].filter(Boolean);
 
 for (const candidate of envCandidates) {
   if (fs.existsSync(candidate)) {
@@ -59,7 +69,12 @@ export const parseMonitoredFilesystemPaths = (env = process.env) => {
         .filter(([fsName]) => Boolean(fsName))
     );
     return normalized;
-  } catch {
+  } catch (error) {
+    if (env.MONITORED_FILESYSTEM_PATHS || env.MONITORED_FILESYSTEMS_MAP) {
+      console.warn(
+        `[config] MONITORED_FILESYSTEM_PATHS is not valid JSON (${error.message}); using MONITORED_FILESYSTEMS/MONITORED_PATHS or the defaults instead.`
+      );
+    }
     const fallbackFilesystems = parseCsv(env.MONITORED_FILESYSTEMS || APP_DEFAULTS.MONITORED_FILESYSTEMS);
     const fallbackPaths = parseCsv(env.MONITORED_PATHS || APP_DEFAULTS.MONITORED_PATHS);
     if (!fallbackFilesystems.length) return {};

@@ -103,6 +103,10 @@ bash ./scripts/deploy-ubuntu.sh
 
 - **Requires Node 26+ on the server.** The script checks this and stops if it finds an older version.
 - The server binds to `PORT` (default `80`).
-- The script installs dependencies, builds the app, writes a systemd unit, and
-  enables autostart for `media-server-status`.
+- The script installs dependencies from the lockfile, builds the app, and
+  writes a hardened systemd unit for `media-server-status`: read-only
+  filesystem except the database directory, and no extra privileges. It then
+  checks the dashboard answers.
 - It doesn't need `pnpm` or `corepack` installed globally on the target host.
+- Re-run it after `git pull` to update. Details and options are in
+  [docs/deploy-systemd.md](docs/deploy-systemd.md).
