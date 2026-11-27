@@ -1,5 +1,12 @@
+import { cached } from "../lib/cache.js";
 import { getJson } from "../lib/http.js";
 import { services } from "../config/env.js";
+import { authHeaders } from "./mediaServices.js";
+import { getPlexConnection } from "./plexAuth.js";
+
+// The summary pulls the full Sonarr series and Radarr movie lists, so it's
+// shared between polls and tabs instead of refetched on every request.
+const MEDIA_SUMMARY_TTL_MS = 2 * 60 * 1000;
 
 const byId = Object.fromEntries(services.map((service) => [service.id, service]));
 
@@ -150,9 +157,10 @@ export const countSonarrEpisodes = (sonarrSeries) =>
       }, 0)
     : null;
 
-export const getMediaSummary = async () => {
+const fetchMediaSummary = async () => {
   const jellyfin = byId.jellyfin;
-  const plex = byId.plex;
+  // Prefer the Plex server linked via "Connect Plex"; fall back to PLEX_URL/PLEX_TOKEN.
+  const plexConnection = getPlexConnection();
   const sonarr = byId.sonarr;
   const radarr = byId.radarr;
 
@@ -164,13 +172,9 @@ export const getMediaSummary = async () => {
   const radarrEnd = inNinetyDays.toISOString().slice(0, 10);
 
   const [jellyInfo, plexRoot, sonarrSeries, radarrMovies, sonarrHistory, sonarrCalendar, radarrCalendar] = await Promise.all([
-    jellyfin?.enabled
-      ? safeGet(`${jellyfin.url}/Items/Counts`, { headers: { "X-Emby-Token": jellyfin.token } })
-      : null,
-    plex?.enabled
-      ? safeGet(`${plex.url}/library/sections`, {
-          headers: { "X-Plex-Token": plex.token, Accept: "application/json" }
-        })
+    jellyfin?.enabled ? safeGet(`${jellyfin.url}/Items/Counts`, { headers: authHeaders(jellyfin) }) : null,
+    plexConnection
+      ? safeGet(`${plexConnection.url}/library/sections`, { headers: { "X-Plex-Token": plexConnection.token } })
       : null,
     sonarr?.enabled
       ? safeGet(`${sonarr.url}/api/v3/series`, { headers: { "X-Api-Key": sonarr.token } })
@@ -221,3 +225,5 @@ export const getMediaSummary = async () => {
       : null
   };
 };
+
+export const getMediaSummary = cached(MEDIA_SUMMARY_TTL_MS, fetchMediaSummary);

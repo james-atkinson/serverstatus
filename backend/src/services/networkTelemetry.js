@@ -2,6 +2,8 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { promisify } from "node:util";
 import { config } from "../config/env.js";
+import { saveSpeedTest } from "../db/repositories.js";
+import { singleFlight } from "../lib/cache.js";
 
 const execFileAsync = promisify(execFile);
 const pingDebugEnabled = String(process.env.PING_DEBUG || "").toLowerCase() === "true";
@@ -92,10 +94,51 @@ export const runPingChecks = async () => {
   return results;
 };
 
+const LATENCY_SAMPLES = 10;
+
+/** Median and jitter (mean difference between consecutive samples) of latency samples in ms. */
+export const summarizeLatency = (samples) => {
+  if (!samples.length) return { pingMs: null, jitterMs: null };
+  const sorted = samples.slice().sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  let jitter = null;
+  if (samples.length > 1) {
+    let total = 0;
+    for (let i = 1; i < samples.length; i += 1) total += Math.abs(samples[i] - samples[i - 1]);
+    jitter = total / (samples.length - 1);
+  }
+  return { pingMs: Number(median.toFixed(2)), jitterMs: jitter === null ? null : Number(jitter.toFixed(2)) };
+};
+
+/**
+ * Times small requests on one kept-alive connection. The first request opens
+ * the connection (DNS + TCP + TLS) and isn't counted, so the result reflects
+ * round-trip time rather than handshake cost.
+ */
+const measureLatency = async (url) => {
+  const samples = [];
+  for (let i = 0; i <= LATENCY_SAMPLES; i += 1) {
+    try {
+      const start = performance.now();
+      const response = await fetch(url, { signal: AbortSignal.timeout(3000) });
+      await response.arrayBuffer();
+      const elapsed = performance.now() - start;
+      if (i > 0 && response.ok) samples.push(elapsed);
+    } catch {
+      // A slow or failed sample is dropped; the rest still give a result.
+    }
+  }
+  return summarizeLatency(samples);
+};
+
 export const runSpeedTest = async () => {
   const startedAt = Date.now();
   const downloadUrl = process.env.SPEEDTEST_DOWNLOAD_URL || "https://speed.cloudflare.com/__down?bytes=25000000";
   const uploadUrl = process.env.SPEEDTEST_UPLOAD_URL || "https://speed.cloudflare.com/__up";
+  // speed.cloudflare.com throttles rapid repeat requests (seconds per request),
+  // so latency uses Cloudflare's tiny trace endpoint instead.
+  const latencyUrl = process.env.SPEEDTEST_LATENCY_URL || "https://1.1.1.1/cdn-cgi/trace";
 
   const downloadResponse = await fetch(downloadUrl, { method: "GET" });
   if (!downloadResponse.ok || !downloadResponse.body) {
@@ -125,20 +168,35 @@ export const runSpeedTest = async () => {
       const uploadDurationSec = (Date.now() - uploadStart) / 1000;
       uploadMbps = uploadDurationSec > 0 ? (payload.byteLength * 8) / uploadDurationSec / 1_000_000 : null;
     }
+    await uploadResponse.body?.cancel();
   } catch {
     uploadMbps = null;
   }
 
-  const pingProbeStart = Date.now();
-  await fetch("https://1.1.1.1/cdn-cgi/trace", { method: "GET" });
-  const pingMs = Date.now() - pingProbeStart;
+  let latency = { pingMs: null, jitterMs: null };
+  try {
+    latency = await measureLatency(latencyUrl);
+  } catch {
+    // Keep the throughput results even if the latency probe fails.
+  }
 
   return {
     ts: new Date().toISOString(),
     downloadMbps: downloadMbps ? Number(downloadMbps.toFixed(2)) : null,
     uploadMbps: uploadMbps ? Number(uploadMbps.toFixed(2)) : null,
-    pingMs: Number(pingMs.toFixed(2)),
-    jitterMs: null,
+    pingMs: latency.pingMs,
+    jitterMs: latency.jitterMs,
     serverName: "Cloudflare probe"
   };
 };
+
+/**
+ * Runs a speed test and stores the result. A manual "Check Now" during a
+ * scheduled run (or a second click) waits for that run instead of starting
+ * another 25 MB download, and the result is saved once.
+ */
+export const runAndSaveSpeedTest = singleFlight(async () => {
+  const result = await runSpeedTest();
+  saveSpeedTest(result);
+  return result;
+});

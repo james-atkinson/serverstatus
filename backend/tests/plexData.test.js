@@ -28,3 +28,30 @@ test("pickArt passes absolute URLs through as artUrl", () => {
   });
   assert.deepEqual(pickArt({}), { artPath: null, artUrl: null });
 });
+
+test("accountNamesById maps the /accounts container, skipping unnamed accounts", async () => {
+  const { accountNamesById } = await import("../src/services/plexData.js");
+  const names = accountNamesById({
+    Account: [
+      { id: 0, name: "" },
+      { id: 1, name: "Owner" },
+      { id: 52, name: "Guest" }
+    ]
+  });
+  assert.deepEqual([...names], [["1", "Owner"], ["52", "Guest"]]);
+  assert.deepEqual([...accountNamesById({ Account: { id: 3, name: "Solo" } })], [["3", "Solo"]]);
+  assert.equal(accountNamesById(undefined).size, 0);
+});
+
+test("buildPlexWebUrl links to the item, with the server when known", async () => {
+  const { buildPlexWebUrl } = await import("../src/services/plexData.js");
+  assert.equal(
+    buildPlexWebUrl({ ratingKey: "42" }, "abc"),
+    "https://app.plex.tv/desktop/#!/server/abc/details?key=%2Flibrary%2Fmetadata%2F42"
+  );
+  assert.equal(
+    buildPlexWebUrl({ key: "/library/metadata/7" }, null),
+    "https://app.plex.tv/desktop/#!/details?key=%2Flibrary%2Fmetadata%2F7"
+  );
+  assert.equal(buildPlexWebUrl({}, "abc"), null);
+});

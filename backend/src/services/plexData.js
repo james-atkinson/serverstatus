@@ -1,7 +1,9 @@
+import { cached } from "../lib/cache.js";
 import { getJson } from "../lib/http.js";
 import { getPlexAuthState, getPlexConnection } from "./plexAuth.js";
 
 const PLEX_TIMEOUT_MS = 10000;
+const ACCOUNTS_TTL_MS = 60 * 60 * 1000;
 
 export const asArray = (value) => {
   if (!value) return [];
@@ -28,13 +30,12 @@ const fetchPlexServerId = async () => {
   }
 };
 
-const buildPlexWebUrl = (entry, serverId) => {
-  const auth = getPlexAuthState();
-  const resolvedServerId = serverId || auth?.serverId || null;
+/** Plex Web link for an item. Pure: pass the server id (null links without one). */
+export const buildPlexWebUrl = (entry, serverId) => {
   const key = entry?.key || (entry?.ratingKey ? `/library/metadata/${entry.ratingKey}` : null);
   if (!key) return null;
-  if (resolvedServerId) {
-    return `https://app.plex.tv/desktop/#!/server/${encodeURIComponent(resolvedServerId)}/details?key=${encodeURIComponent(key)}`;
+  if (serverId) {
+    return `https://app.plex.tv/desktop/#!/server/${encodeURIComponent(serverId)}/details?key=${encodeURIComponent(key)}`;
   }
   return `https://app.plex.tv/desktop/#!/details?key=${encodeURIComponent(key)}`;
 };
@@ -68,6 +69,18 @@ const fetchPlexContainer = async (endpoint, params = {}) => {
   return data?.MediaContainer || {};
 };
 
+/** Maps the server's /accounts list to { id: name }. */
+export const accountNamesById = (container) =>
+  new Map(
+    asArray(container?.Account)
+      .filter((account) => account?.id !== undefined && account?.name)
+      .map((account) => [String(account.id), account.name])
+  );
+
+// Account names rarely change; cached so history requests don't refetch them.
+// Failures aren't cached (fetchPlexContainer throws), so a later call retries.
+const getAccountNames = cached(ACCOUNTS_TTL_MS, async () => accountNamesById(await fetchPlexContainer("/accounts")));
+
 export const getPlexNowPlaying = async () => {
   const container = await fetchPlexContainer("/status/sessions");
   const sessions = [
@@ -76,15 +89,6 @@ export const getPlexNowPlaying = async () => {
     ...asArray(container.Track),
     ...asArray(container.Photo)
   ];
-  if (!sessions.length) {
-    const altContainer = await fetchPlexContainer("/status/sessions/all");
-    sessions.push(
-      ...asArray(altContainer.Metadata),
-      ...asArray(altContainer.Video),
-      ...asArray(altContainer.Track),
-      ...asArray(altContainer.Photo)
-    );
-  }
   const serverId = await fetchPlexServerId();
 
   return sessions.map((entry) => {
@@ -120,7 +124,10 @@ export const getPlexHistory = async (limit = 20) => {
     "X-Plex-Container-Size": Math.max(1, Math.min(100, Number(limit) || 20))
   });
   const videos = [...asArray(container.Metadata), ...asArray(container.Video)];
-  const serverId = await fetchPlexServerId();
+  const [serverId, accountNames] = await Promise.all([
+    fetchPlexServerId(),
+    getAccountNames().catch(() => new Map())
+  ]);
 
   return videos.map((entry) => {
     const title = entry.title || "Unknown Title";
@@ -129,7 +136,9 @@ export const getPlexHistory = async (limit = 20) => {
 
     return {
       historyId: entry.ratingKey || null,
-      user: entry.accountID || "Unknown User",
+      user:
+        accountNames.get(String(entry.accountID)) ||
+        (entry.accountID !== undefined ? `Account ${entry.accountID}` : "Unknown User"),
       title,
       grandparentTitle: seriesTitle,
       type: entry.type || null,

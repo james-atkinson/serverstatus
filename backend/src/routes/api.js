@@ -7,13 +7,12 @@ import { config, services } from "../config/env.js";
 import { checkPlexDeviceAuthStatus, getPlexAuthState, startPlexDeviceAuth } from "../services/plexAuth.js";
 import { getPlexHistory, getPlexNowPlaying } from "../services/plexData.js";
 import { getPlexConnection } from "../services/plexAuth.js";
-import { runSpeedTest } from "../services/networkTelemetry.js";
+import { runAndSaveSpeedTest } from "../services/networkTelemetry.js";
 import {
   latestNetworkChecks,
   latestServiceChecks,
   latestSpeedTest,
   networkHistory,
-  saveSpeedTest,
   speedHistory
 } from "../db/repositories.js";
 
@@ -24,6 +23,54 @@ const asHours = (range) => {
   if (range === "7d") return 24 * 7;
   if (range === "30d") return 24 * 30;
   return 24;
+};
+
+// Artwork paths from Sonarr/Radarr/Plex are versioned (cache-busting query or
+// timestamp), so browsers can keep them for a day.
+const ART_CACHE_CONTROL = "public, max-age=86400";
+
+const serviceById = (id) => services.find((service) => service.id === id);
+
+/**
+ * Proxies an image from an upstream server, adding its credentials so they
+ * never reach the browser. `resolveUpstream` returns { baseUrl, headers,
+ * params } or null when that upstream isn't configured.
+ */
+const artProxy = ({ label, timeoutMs, resolveUpstream }) => async (req, res) => {
+  const artPath = String(req.query.path || "");
+  if (!artPath || !artPath.startsWith("/")) {
+    res.status(400).json({ error: "Invalid art path" });
+    return;
+  }
+  const upstream = resolveUpstream();
+  if (!upstream) {
+    res.status(404).json({ error: `${label} is not configured` });
+    return;
+  }
+  const art = await getBuffer(`${upstream.baseUrl}${artPath}`, {
+    headers: upstream.headers,
+    params: upstream.params,
+    timeoutMs
+  });
+  res.setHeader("content-type", art.contentType || "image/jpeg");
+  res.setHeader("cache-control", ART_CACHE_CONTROL);
+  res.send(art.body);
+};
+
+const arrArtUpstream = (id) => () => {
+  const service = serviceById(id);
+  return service?.enabled ? { baseUrl: service.url, headers: { "X-Api-Key": service.token } } : null;
+};
+
+const plexArtUpstream = () => {
+  const connection = getPlexConnection();
+  return connection
+    ? {
+        baseUrl: connection.url,
+        headers: { "X-Plex-Token": connection.token },
+        params: { "X-Plex-Token": connection.token }
+      }
+    : null;
 };
 
 export const apiRouter = Router();
@@ -51,49 +98,8 @@ apiRouter.get("/media/summary", async (_req, res) => {
   res.json(await getMediaSummary());
 });
 
-apiRouter.get("/media/sonarr/art", async (req, res) => {
-  const artPath = String(req.query.path || "");
-  if (!artPath || !artPath.startsWith("/")) {
-    res.status(400).json({ error: "Invalid art path" });
-    return;
-  }
-
-  const sonarr = services.find((service) => service.id === "sonarr");
-  if (!sonarr?.enabled) {
-    res.status(404).json({ error: "Sonarr is not configured" });
-    return;
-  }
-
-  const art = await getBuffer(`${sonarr.url}${artPath}`, {
-    headers: { "X-Api-Key": sonarr.token },
-    timeoutMs: 8000
-  });
-  res.setHeader("content-type", art.contentType || "image/jpeg");
-  res.setHeader("cache-control", "public, max-age=300");
-  res.send(art.body);
-});
-
-apiRouter.get("/media/radarr/art", async (req, res) => {
-  const artPath = String(req.query.path || "");
-  if (!artPath || !artPath.startsWith("/")) {
-    res.status(400).json({ error: "Invalid art path" });
-    return;
-  }
-
-  const radarr = services.find((service) => service.id === "radarr");
-  if (!radarr?.enabled) {
-    res.status(404).json({ error: "Radarr is not configured" });
-    return;
-  }
-
-  const art = await getBuffer(`${radarr.url}${artPath}`, {
-    headers: { "X-Api-Key": radarr.token },
-    timeoutMs: 8000
-  });
-  res.setHeader("content-type", art.contentType || "image/jpeg");
-  res.setHeader("cache-control", "public, max-age=300");
-  res.send(art.body);
-});
+apiRouter.get("/media/sonarr/art", artProxy({ label: "Sonarr", timeoutMs: 8000, resolveUpstream: arrArtUpstream("sonarr") }));
+apiRouter.get("/media/radarr/art", artProxy({ label: "Radarr", timeoutMs: 8000, resolveUpstream: arrArtUpstream("radarr") }));
 
 apiRouter.get("/network/current", async (_req, res) => {
   const [checks, speed] = await Promise.all([latestNetworkChecks(), latestSpeedTest()]);
@@ -116,9 +122,7 @@ apiRouter.get("/network/history", (req, res) => {
 });
 
 apiRouter.post("/network/speedtest", async (_req, res) => {
-  const result = await runSpeedTest();
-  await saveSpeedTest(result);
-  res.json(result);
+  res.json(await runAndSaveSpeedTest());
 });
 
 apiRouter.get("/meta/configured-services", (_req, res) => {
@@ -165,23 +169,4 @@ apiRouter.get("/plex/history", async (req, res) => {
   res.json(await getPlexHistory(limit));
 });
 
-apiRouter.get("/plex/art", async (req, res) => {
-  const artPath = String(req.query.path || "");
-  if (!artPath || !artPath.startsWith("/")) {
-    res.status(400).json({ error: "Invalid art path" });
-    return;
-  }
-  const connection = getPlexConnection();
-  if (!connection) {
-    res.status(404).json({ error: "Plex is not connected" });
-    return;
-  }
-  const art = await getBuffer(`${connection.url}${artPath}`, {
-    headers: { "X-Plex-Token": connection.token },
-    params: { "X-Plex-Token": connection.token },
-    timeoutMs: 10000
-  });
-  res.setHeader("content-type", art.contentType || "image/jpeg");
-  res.setHeader("cache-control", "public, max-age=300");
-  res.send(art.body);
-});
+apiRouter.get("/plex/art", artProxy({ label: "Plex", timeoutMs: 10000, resolveUpstream: plexArtUpstream }));

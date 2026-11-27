@@ -36,3 +36,11 @@ test("normalizePingTarget accepts hosts, URLs, and stray slashes", () => {
   assert.equal(normalizePingTarget(""), "");
   assert.equal(normalizePingTarget(null), "");
 });
+
+test("summarizeLatency reports the median and mean successive difference", async () => {
+  const { summarizeLatency } = await import("../src/services/networkTelemetry.js");
+  assert.deepEqual(summarizeLatency([10, 12, 11, 30, 10]), { pingMs: 11, jitterMs: 10.5 });
+  assert.deepEqual(summarizeLatency([10, 20]), { pingMs: 15, jitterMs: 10 });
+  assert.deepEqual(summarizeLatency([7]), { pingMs: 7, jitterMs: null });
+  assert.deepEqual(summarizeLatency([]), { pingMs: null, jitterMs: null });
+});

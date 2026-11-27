@@ -7,6 +7,18 @@ import { config } from "../config/env.js";
 
 const execFileAsync = promisify(execFile);
 
+// systeminformation reports CPU, disk and network *rates* over the time since
+// the previous call, so metrics are sampled on a fixed interval by the
+// scheduler. Requests then read the latest sample, and several open tabs no
+// longer skew each other's measurement windows.
+export const SYSTEM_SAMPLE_INTERVAL_MS = 15 * 1000;
+// `du` walks every file under a path, which is slow on a large media library.
+export const DIRECTORY_SIZE_INTERVAL_MS = 30 * 60 * 1000;
+
+let latestSample = null;
+let osInfoPromise = null;
+const directorySizes = new Map(); // path -> { bytes, measuredAt }
+
 const pickPrimaryNic = (stats) => {
   if (!Array.isArray(stats) || !stats.length) return null;
   const nonLoopback = stats.filter((entry) => entry.iface && entry.iface !== "lo" && !entry.iface.startsWith("lo"));
@@ -66,31 +78,52 @@ const getFilesystemUsageFromPath = async (targetPath) => {
   }
 };
 
-export const getSystemHealth = async () => {
-  const [cpuLoad, mem, fsSize, disksIo, netStats, osInfo] = await Promise.all([
+/** Takes a metrics sample. Called by the scheduler every SYSTEM_SAMPLE_INTERVAL_MS. */
+export const sampleSystemMetrics = async () => {
+  osInfoPromise ??= si.osInfo().catch(() => null);
+  const monitoredFilesystemPaths = config.monitoredFilesystemPaths || {};
+  const monitoredPaths = Object.values(monitoredFilesystemPaths).flat();
+
+  const [cpuLoad, mem, fsSize, disksIo, fsStats, netStats, osInfo, configuredFsUsage, pathUsage] = await Promise.all([
     si.currentLoad(),
     si.mem(),
     si.fsSize(),
     si.disksIO(),
+    si.fsStats(),
     si.networkStats(),
-    si.osInfo()
+    osInfoPromise,
+    Promise.all(
+      Object.keys(monitoredFilesystemPaths).map(async (name) => [name, await getFilesystemUsageByName(name)])
+    ).then((entries) => new Map(entries)),
+    Promise.all(monitoredPaths.map(async (target) => [target, await getFilesystemUsageFromPath(target)])).then(
+      (entries) => new Map(entries)
+    )
   ]);
 
+  latestSample = { cpuLoad, mem, fsSize, disksIo, fsStats, netStats, osInfo, configuredFsUsage, pathUsage };
+  return latestSample;
+};
+
+/** Measures monitored directory sizes one at a time. Called every DIRECTORY_SIZE_INTERVAL_MS. */
+export const refreshDirectorySizes = async () => {
+  for (const target of Object.values(config.monitoredFilesystemPaths || {}).flat()) {
+    directorySizes.set(target, { bytes: await getDirectorySizeBytes(target), measuredAt: new Date().toISOString() });
+  }
+};
+
+const buildFilesystems = (sample) => {
   const monitoredFilesystemPaths = config.monitoredFilesystemPaths || {};
   const configuredFs = new Set(Object.keys(monitoredFilesystemPaths));
-  const allFilesystems = fsSize.map((entry) => ({
+  const { fsSize, configuredFsUsage, pathUsage } = sample;
+
+  const allFilesystems = (fsSize || []).map((entry) => ({
     fs: entry.fs || entry.mount || "unknown",
     mount: entry.mount || "",
     total: entry.size,
     used: entry.used,
     free: Math.max(0, entry.size - entry.used),
-    usePct: Number((entry.use ?? ((entry.used / entry.size) * 100)).toFixed(2))
+    usePct: Number((entry.use ?? (entry.used / entry.size) * 100).toFixed(2))
   }));
-
-  const configuredFsUsageEntries = await Promise.all(
-    Array.from(configuredFs).map(async (filesystemName) => [filesystemName, await getFilesystemUsageByName(filesystemName)])
-  );
-  const configuredFsUsage = new Map(configuredFsUsageEntries);
 
   const filesystemMonitors = allFilesystems
     .filter((entry) => !configuredFs.size || configuredFs.has(entry.fs))
@@ -111,37 +144,35 @@ export const getSystemHealth = async () => {
     });
 
   const mountCandidates = allFilesystems.slice().sort((a, b) => (b.mount || "").length - (a.mount || "").length);
-  const pathMonitors = await Promise.all(
-    Object.entries(monitoredFilesystemPaths).flatMap(([filesystemName, paths]) =>
-      (paths || []).map(async (targetPath) => {
-        const matched = mountCandidates.find((entry) => {
-          const mount = entry.mount || "/";
-          return (
-            targetPath === mount ||
-            targetPath.startsWith(`${mount}/`) ||
-            (mount === "/" && targetPath.startsWith("/"))
-          );
-        });
-        const directoryBytes = await getDirectorySizeBytes(targetPath);
-        const configuredFilesystem = allFilesystems.find((entry) => entry.fs === filesystemName);
-        const usageFromPath = await getFilesystemUsageFromPath(targetPath);
-        const total = configuredFilesystem?.total || usageFromPath?.total || matched?.total || 0;
+  const pathMonitors = Object.entries(monitoredFilesystemPaths).flatMap(([filesystemName, paths]) =>
+    (paths || []).map((targetPath) => {
+      const matched = mountCandidates.find((entry) => {
+        const mount = entry.mount || "/";
+        return (
+          targetPath === mount || targetPath.startsWith(`${mount}/`) || (mount === "/" && targetPath.startsWith("/"))
+        );
+      });
+      const measured = directorySizes.get(targetPath);
+      const directoryBytes = measured?.bytes ?? null;
+      const configuredFilesystem = allFilesystems.find((entry) => entry.fs === filesystemName);
+      const usageFromPath = pathUsage.get(targetPath);
+      const total = configuredFilesystem?.total || usageFromPath?.total || matched?.total || 0;
 
-        return {
-          id: `path:${filesystemName}:${targetPath}`,
-          label: targetPath,
-          path: targetPath,
-          fs: filesystemName,
-          mount: configuredFilesystem?.mount || matched?.mount || "",
-          filesystemTotal: usageFromPath?.total || 0,
-          filesystemUsed: usageFromPath?.used || 0,
-          filesystemFree: usageFromPath?.free || 0,
-          filesystemUsePct: usageFromPath?.usePct || 0,
-          directoryBytes,
-          usePctOfFilesystem: total && directoryBytes !== null ? Number(((directoryBytes / total) * 100).toFixed(2)) : 0
-        };
-      })
-    )
+      return {
+        id: `path:${filesystemName}:${targetPath}`,
+        label: targetPath,
+        path: targetPath,
+        fs: filesystemName,
+        mount: configuredFilesystem?.mount || matched?.mount || "",
+        filesystemTotal: usageFromPath?.total || 0,
+        filesystemUsed: usageFromPath?.used || 0,
+        filesystemFree: usageFromPath?.free || 0,
+        filesystemUsePct: usageFromPath?.usePct || 0,
+        directoryBytes,
+        directoryMeasuredAt: measured?.measuredAt ?? null,
+        usePctOfFilesystem: total && directoryBytes !== null ? Number(((directoryBytes / total) * 100).toFixed(2)) : 0
+      };
+    })
   );
 
   const fsByName = new Map(filesystemMonitors.map((entry) => [entry.fs, entry]));
@@ -149,7 +180,7 @@ export const getSystemHealth = async () => {
     if (!fsByName.has(pathMonitor.fs)) {
       const fallback = allFilesystems.find((entry) => entry.fs === pathMonitor.fs);
       const usage = configuredFsUsage.get(pathMonitor.fs);
-      const dynamicFs = {
+      fsByName.set(pathMonitor.fs, {
         id: `fs:${pathMonitor.fs}`,
         label: pathMonitor.fs,
         path: usage?.mount || fallback?.mount || pathMonitor.mount || pathMonitor.fs,
@@ -160,14 +191,23 @@ export const getSystemHealth = async () => {
         free: usage?.free || fallback?.free || pathMonitor.filesystemFree || 0,
         usePct: usage?.usePct || fallback?.usePct || pathMonitor.filesystemUsePct || 0,
         paths: []
-      };
-      fsByName.set(pathMonitor.fs, dynamicFs);
+      });
     }
     fsByName.get(pathMonitor.fs).paths.push(pathMonitor);
   }
 
-  const filesystems = Array.from(fsByName.values());
+  return Array.from(fsByName.values());
+};
 
+const rate = (value) => {
+  const number = Number(value);
+  // systeminformation reports -1 or null before it has two samples to compare.
+  return Number.isFinite(number) && number > 0 ? number : 0;
+};
+
+export const getSystemHealth = async () => {
+  const sample = latestSample || (await sampleSystemMetrics());
+  const { cpuLoad, mem, disksIo, fsStats, netStats, osInfo } = sample;
   const primaryNic = pickPrimaryNic(netStats);
 
   return {
@@ -179,23 +219,28 @@ export const getSystemHealth = async () => {
     cpuUsagePct: Number(cpuLoad.currentLoad.toFixed(2)),
     memory: {
       total: mem.total,
-      used: mem.used,
-      free: mem.free
+      // `used` from systeminformation includes reclaimable page cache, which
+      // makes memory look nearly full on any busy server. `active` doesn't.
+      used: mem.active,
+      free: mem.available,
+      cache: mem.buffcache ?? null
     },
     diskIo: {
-      readBytesSec: Number(disksIo?.rIO_sec || 0),
-      writeBytesSec: Number(disksIo?.wIO_sec || 0),
-      tps: Number(disksIo?.tIO_sec || 0)
+      readBytesSec: rate(fsStats?.rx_sec),
+      writeBytesSec: rate(fsStats?.wx_sec),
+      readOpsSec: rate(disksIo?.rIO_sec),
+      writeOpsSec: rate(disksIo?.wIO_sec),
+      tps: rate(disksIo?.tIO_sec)
     },
     network: {
       iface: primaryNic?.iface || null,
-      rxBytesSec: Number(primaryNic?.rx_sec || 0),
-      txBytesSec: Number(primaryNic?.tx_sec || 0),
+      rxBytesSec: rate(primaryNic?.rx_sec),
+      txBytesSec: rate(primaryNic?.tx_sec),
       rxDropped: Number(primaryNic?.rx_dropped || 0),
       txDropped: Number(primaryNic?.tx_dropped || 0),
       rxErrors: Number(primaryNic?.rx_errors || 0),
       txErrors: Number(primaryNic?.tx_errors || 0)
     },
-    filesystems
+    filesystems: buildFilesystems(sample)
   };
 };

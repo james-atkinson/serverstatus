@@ -2,20 +2,26 @@ import { ping } from "../lib/http.js";
 import { services } from "../config/env.js";
 import { getPlexConnection } from "./plexAuth.js";
 
-const getHeaders = (service, tokenOverride = null) => {
+/** Auth headers for a service, using `tokenOverride` (e.g. the linked Plex token) when given. */
+export const authHeaders = (service, tokenOverride = null) => {
   const token = tokenOverride || service.token;
   if (!token) return {};
   if (service.type === "plex") return { "X-Plex-Token": token };
-  if (service.type === "jellyfin") return { "X-Emby-Token": service.token };
-  if (service.type === "overseerr") return { "X-Api-Key": service.token };
-  return { "X-Api-Key": service.token };
+  // Jellyfin 12 rejects the legacy X-Emby-Token header with 401.
+  if (service.type === "jellyfin") return { Authorization: `MediaBrowser Token="${token}"` };
+  // Sonarr/Radarr/Whisparr, Overseerr and Bazarr all accept X-Api-Key (header names are case-insensitive).
+  return { "X-Api-Key": token };
 };
 
-const healthEndpoint = (service) => {
+// Each endpoint requires a valid API key, so a wrong key shows as "down"
+// rather than "up". (Bazarr serves its web UI with a 200 for unknown paths
+// such as /api/v3/..., which used to make it look up regardless of the key.)
+export const healthEndpoint = (service) => {
   if (service.type === "overseerr") return "/api/v1/status";
   if (service.type === "sabnzbd") return "/api?mode=version&output=json&apikey=" + encodeURIComponent(service.token);
   if (service.type === "plex") return "/";
-  if (service.type === "jellyfin") return "/System/Info/Public";
+  if (service.type === "jellyfin") return "/System/Info";
+  if (service.type === "bazarr") return "/api/system/status";
   return "/api/v3/system/status";
 };
 
@@ -43,7 +49,7 @@ export const checkServices = async () => {
       const start = Date.now();
       try {
         await ping(`${effectiveUrl}${healthEndpoint(service)}`, {
-          headers: getHeaders(service, effectiveToken)
+          headers: authHeaders(service, effectiveToken)
         });
 
         return {

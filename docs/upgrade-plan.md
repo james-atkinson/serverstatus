@@ -41,6 +41,18 @@ _Drafted 2026-11-27 against commit `4863c37`._
   - Jellyfin is "up", but `jellyfinMovieCount`/`jellyfinSeriesCount` come back `null`.
   - Memory reads 100%, which confirms the `mem.used` bug.
 
+- **Phase 4 done** (2026-11-27). Every bug in the Phase 4 table is fixed, and the performance items are done.
+  - System metrics are sampled every 15 s in the background, and `du` runs every 30 min. Disk I/O shows bytes/s from `fsStats` (IOPS kept separately), and memory uses `mem.active`.
+  - Health checks now need a valid key: Bazarr uses `/api/system/status` (the old URL returned its web UI with a 200, even for a wrong key), and Jellyfin uses `/System/Info` with the `Authorization: MediaBrowser` header (Jellyfin 12.4 rejects `X-Emby-Token` with 401).
+  - The media summary is cached for 2 min (about 250 ms → 2 ms), and the Plex library count uses the linked connection.
+  - Plex history shows account names (via `/accounts`, cached 1 h). The extra `/status/sessions/all` call is gone.
+  - Speed test:
+    - ping is the median of 10 warm requests to `1.1.1.1/cdn-cgi/trace`, and jitter is the mean successive difference: about 35 ms, versus about 108 ms when the TLS handshake was included. `speed.cloudflare.com` throttles rapid repeats, so it isn't used for latency.
+    - Manual and scheduled runs share one in-flight test and save one row.
+    - The startup run is skipped when a recent result exists.
+  - The art proxies are now one handler, cached for 1 day.
+  - 63 tests pass, and all of the above was verified against the live servers.
+
 ---
 
 ## Current → target versions
@@ -108,7 +120,7 @@ _Drafted 2026-11-27 against commit `4863c37`._
 
 ## Phase 4: Backend correctness & performance
 
-**Bugs**
+**Bugs** (all fixed in Phase 4 except where noted)
 
 | Where | Problem | Fix |
 |---|---|---|
@@ -126,7 +138,7 @@ _Drafted 2026-11-27 against commit `4863c37`._
 | [networkTelemetry.js:100](../backend/src/services/networkTelemetry.js:100) | Manual and scheduled speed tests can overlap; every `node --watch` restart in dev triggers a 25 MB download | Single-flight lock; skip the boot-time run if a recent result exists |
 | ~~sqlite.js:5~~ | ~~Data path is relative to `cwd`~~ | **Fixed in Phase 3**: relative paths now resolve against `backend/` |
 
-**Performance**
+**Performance** (done in Phase 4; the path allowlist is Phase 5)
 
 - Cache `/api/media/summary` for 2–5 min with single-flight. It pulls the *entire* Sonarr series and Radarr movie lists on every poll from every tab.
 - Combine the three near-identical art proxies into one handler with a per-service allowlist (see Phase 5) and longer `cache-control` (artwork URLs are versioned).
