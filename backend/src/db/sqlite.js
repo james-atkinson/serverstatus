@@ -80,7 +80,7 @@ const looksLikeLegacyJson = (dbPath) => {
 /** Opens (creating if needed) a database at `dbPath` and applies the schema. */
 export const openDb = (dbPath) => {
   if (looksLikeLegacyJson(dbPath)) throw new LegacyDataFileError(dbPath);
-  if (dbPath !== ":memory:") fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  if (dbPath !== ":memory:") fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
 
   const database = new DatabaseSync(dbPath);
   database.exec("PRAGMA journal_mode = WAL");
@@ -93,7 +93,26 @@ export const openDb = (dbPath) => {
   }
   database.exec(SCHEMA);
   database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  restrictPermissions(dbPath);
   return database;
+};
+
+/**
+ * The database holds Plex tokens, so only the owner may read it. Applied to
+ * the database, -wal and -shm files (the schema write above has created
+ * them). Existing directories are left alone, since SQLITE_PATH may point
+ * into a shared one; a directory the app creates gets 0700 in openDb.
+ */
+const restrictPermissions = (dbPath) => {
+  if (dbPath === ":memory:") return;
+  for (const suffix of ["", "-wal", "-shm"]) {
+    const target = `${dbPath}${suffix}`;
+    try {
+      fs.chmodSync(target, 0o600);
+    } catch (error) {
+      if (error.code !== "ENOENT") console.warn(`[db] could not restrict permissions on ${target}: ${error.message}`);
+    }
+  }
 };
 
 let db = null;

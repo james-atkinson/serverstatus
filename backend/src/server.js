@@ -5,6 +5,7 @@ import { validateConfig, config } from "./config/env.js";
 import { initDb, LegacyDataFileError } from "./db/sqlite.js";
 import { apiRouter } from "./routes/api.js";
 import { startScheduler } from "./jobs/scheduler.js";
+import { basicAuth } from "./security/basicAuth.js";
 
 validateConfig();
 try {
@@ -16,6 +17,10 @@ try {
 }
 
 const app = express();
+app.disable("x-powered-by");
+if (config.dashboardAuth) {
+  app.use(basicAuth(config.dashboardAuth));
+}
 // No CORS middleware: the UI is served from this origin in production and via
 // the Vite proxy in dev, so cross-origin reads of the API are not needed.
 app.use("/api", apiRouter);
@@ -37,6 +42,9 @@ app.use((error, _req, res, _next) => {
 app.listen(config.port, async (error) => {
   // Express 5 passes listen errors (e.g. EADDRINUSE) here instead of throwing.
   if (error) throw error;
-  console.log(`Media status server listening on port ${config.port}`);
+  console.log(
+    `Media status server listening on port ${config.port}` +
+      (config.dashboardAuth ? " (login required)" : " (no login; keep it on your LAN)")
+  );
   await startScheduler();
 });

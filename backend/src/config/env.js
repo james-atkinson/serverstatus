@@ -79,6 +79,11 @@ export const config = {
   monitoredFilesystemPaths,
   monitoredFilesystems: Object.keys(monitoredFilesystemPaths),
   monitoredPaths: Object.values(monitoredFilesystemPaths).flat(),
+  // Optional HTTP Basic auth for the whole dashboard; off unless both are set.
+  dashboardAuth:
+    process.env.DASHBOARD_USER || process.env.DASHBOARD_PASSWORD
+      ? { user: process.env.DASHBOARD_USER || "", password: process.env.DASHBOARD_PASSWORD || "" }
+      : null,
   pingTargets: (process.env.PING_TARGETS || APP_DEFAULTS.PING_TARGETS)
     .split(",")
     .map((entry) => entry.trim())
@@ -104,5 +109,8 @@ export const services = Object.entries(SERVICE_DEFAULTS).map(([key, spec]) => {
 export const validateConfig = () => {
   if (!config.pingTargets.length) {
     throw new Error("PING_TARGETS must include at least one host");
+  }
+  if (config.dashboardAuth && (!config.dashboardAuth.user || !config.dashboardAuth.password)) {
+    throw new Error("Set both DASHBOARD_USER and DASHBOARD_PASSWORD to enable login, or neither to disable it");
   }
 };

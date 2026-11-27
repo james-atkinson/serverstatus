@@ -20,7 +20,6 @@ const fetchPlexServerId = async () => {
   try {
     const data = await getJson(`${connection.url}/`, {
       headers: { "X-Plex-Token": connection.token },
-      params: { "X-Plex-Token": connection.token },
       timeoutMs: PLEX_TIMEOUT_MS
     });
     const container = data?.MediaContainer || {};
@@ -55,6 +54,7 @@ export const pickArt = (entry) => {
   return { artPath: selected, artUrl: null };
 };
 
+// The token goes in a header only, so it never appears in URLs or upstream access logs.
 const fetchPlexContainer = async (endpoint, params = {}) => {
   const connection = getPlexConnection();
   if (!connection) {
@@ -63,7 +63,7 @@ const fetchPlexContainer = async (endpoint, params = {}) => {
 
   const data = await getJson(`${connection.url}${endpoint}`, {
     headers: { "X-Plex-Token": connection.token },
-    params: { ...params, "X-Plex-Token": connection.token },
+    params,
     timeoutMs: PLEX_TIMEOUT_MS
   });
   return data?.MediaContainer || {};

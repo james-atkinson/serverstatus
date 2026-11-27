@@ -1,13 +1,21 @@
 import { Router } from "express";
 import { getBuffer } from "../lib/http.js";
+import { rateLimit } from "../lib/rateLimit.js";
+import { ARR_ART_PATHS, PLEX_ART_PATHS, allowedArtPath } from "../security/artPaths.js";
 import { getSystemHealth } from "../services/systemHealth.js";
 import { getConfiguredServices } from "../services/mediaServices.js";
 import { getMediaSummary } from "../services/mediaSummary.js";
 import { config, services } from "../config/env.js";
-import { checkPlexDeviceAuthStatus, getPlexAuthState, startPlexDeviceAuth } from "../services/plexAuth.js";
+import {
+  UnknownPinError,
+  checkPlexDeviceAuthStatus,
+  getPlexAuthState,
+  startPlexDeviceAuth
+} from "../services/plexAuth.js";
 import { getPlexHistory, getPlexNowPlaying } from "../services/plexData.js";
 import { getPlexConnection } from "../services/plexAuth.js";
 import { runAndSaveSpeedTest } from "../services/networkTelemetry.js";
+import { hasRecentSpeedTest } from "../jobs/scheduler.js";
 import {
   latestNetworkChecks,
   latestServiceChecks,
@@ -33,12 +41,13 @@ const serviceById = (id) => services.find((service) => service.id === id);
 
 /**
  * Proxies an image from an upstream server, adding its credentials so they
- * never reach the browser. `resolveUpstream` returns { baseUrl, headers,
- * params } or null when that upstream isn't configured.
+ * never reach the browser. Only paths matching `allowedPaths` are forwarded
+ * (see security/artPaths.js), and only image responses are passed back.
+ * `resolveUpstream` returns { baseUrl, headers } or null when unconfigured.
  */
-const artProxy = ({ label, timeoutMs, resolveUpstream }) => async (req, res) => {
-  const artPath = String(req.query.path || "");
-  if (!artPath || !artPath.startsWith("/")) {
+const artProxy = ({ label, timeoutMs, allowedPaths, resolveUpstream }) => async (req, res) => {
+  const artPath = allowedArtPath(req.query.path, allowedPaths);
+  if (!artPath) {
     res.status(400).json({ error: "Invalid art path" });
     return;
   }
@@ -47,12 +56,12 @@ const artProxy = ({ label, timeoutMs, resolveUpstream }) => async (req, res) => 
     res.status(404).json({ error: `${label} is not configured` });
     return;
   }
-  const art = await getBuffer(`${upstream.baseUrl}${artPath}`, {
-    headers: upstream.headers,
-    params: upstream.params,
-    timeoutMs
-  });
-  res.setHeader("content-type", art.contentType || "image/jpeg");
+  const art = await getBuffer(`${upstream.baseUrl}${artPath}`, { headers: upstream.headers, timeoutMs });
+  if (!/^image\//i.test(art.contentType || "")) {
+    res.status(502).json({ error: `${label} did not return an image` });
+    return;
+  }
+  res.setHeader("content-type", art.contentType);
   res.setHeader("cache-control", ART_CACHE_CONTROL);
   res.send(art.body);
 };
@@ -65,11 +74,7 @@ const arrArtUpstream = (id) => () => {
 const plexArtUpstream = () => {
   const connection = getPlexConnection();
   return connection
-    ? {
-        baseUrl: connection.url,
-        headers: { "X-Plex-Token": connection.token },
-        params: { "X-Plex-Token": connection.token }
-      }
+    ? { baseUrl: connection.url, headers: { "X-Plex-Token": connection.token } }
     : null;
 };
 
@@ -98,8 +103,8 @@ apiRouter.get("/media/summary", async (_req, res) => {
   res.json(await getMediaSummary());
 });
 
-apiRouter.get("/media/sonarr/art", artProxy({ label: "Sonarr", timeoutMs: 8000, resolveUpstream: arrArtUpstream("sonarr") }));
-apiRouter.get("/media/radarr/art", artProxy({ label: "Radarr", timeoutMs: 8000, resolveUpstream: arrArtUpstream("radarr") }));
+apiRouter.get("/media/sonarr/art", artProxy({ label: "Sonarr", timeoutMs: 8000, allowedPaths: ARR_ART_PATHS, resolveUpstream: arrArtUpstream("sonarr") }));
+apiRouter.get("/media/radarr/art", artProxy({ label: "Radarr", timeoutMs: 8000, allowedPaths: ARR_ART_PATHS, resolveUpstream: arrArtUpstream("radarr") }));
 
 apiRouter.get("/network/current", async (_req, res) => {
   const [checks, speed] = await Promise.all([latestNetworkChecks(), latestSpeedTest()]);
@@ -121,7 +126,15 @@ apiRouter.get("/network/history", (req, res) => {
   });
 });
 
+// Each run downloads 25 MB; a result from the last minute is returned instead
+// of starting another, so repeated clicks (or scripts) can't loop downloads.
+const MANUAL_SPEEDTEST_MIN_GAP_MS = 60 * 1000;
+
 apiRouter.post("/network/speedtest", async (_req, res) => {
+  if (hasRecentSpeedTest(MANUAL_SPEEDTEST_MIN_GAP_MS)) {
+    res.json(latestSpeedTest());
+    return;
+  }
   res.json(await runAndSaveSpeedTest());
 });
 
@@ -143,7 +156,8 @@ apiRouter.get("/meta/effective-config", (_req, res) => {
   });
 });
 
-apiRouter.post("/plex/auth/start", async (_req, res) => {
+// Each call creates a PIN on plex.tv; nobody needs more than a few retries.
+apiRouter.post("/plex/auth/start", rateLimit({ limit: 5, windowMs: 10 * 60 * 1000 }), async (_req, res) => {
   res.json(await startPlexDeviceAuth());
 });
 
@@ -153,7 +167,12 @@ apiRouter.get("/plex/auth/status", async (req, res) => {
     res.status(400).json({ error: "pinId is required" });
     return;
   }
-  res.json(await checkPlexDeviceAuthStatus(pinId));
+  try {
+    res.json(await checkPlexDeviceAuthStatus(pinId));
+  } catch (error) {
+    if (!(error instanceof UnknownPinError)) throw error;
+    res.status(404).json({ error: error.message });
+  }
 });
 
 apiRouter.get("/plex/auth/state", (_req, res) => {
@@ -169,4 +188,4 @@ apiRouter.get("/plex/history", async (req, res) => {
   res.json(await getPlexHistory(limit));
 });
 
-apiRouter.get("/plex/art", artProxy({ label: "Plex", timeoutMs: 10000, resolveUpstream: plexArtUpstream }));
+apiRouter.get("/plex/art", artProxy({ label: "Plex", timeoutMs: 10000, allowedPaths: PLEX_ART_PATHS, resolveUpstream: plexArtUpstream }));

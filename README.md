@@ -5,8 +5,9 @@ Sonarr, Radarr, Whisparr, Overseerr, Bazarr, SABnzbd, Plex, and Jellyfin.
 
 Requires **Node.js 26+** (see `.nvmrc`) and **pnpm 12** (pinned via `packageManager`).
 
-> **LAN only.** The dashboard has no authentication. Don't port-forward it or
-> expose it outside your home network.
+> **LAN only.** Don't port-forward the dashboard or expose it outside your home
+> network. An optional login is available (see [Security](#security)), but it's
+> HTTP Basic auth over plain HTTP, so it isn't meant for internet exposure.
 
 ## Features
 
@@ -66,6 +67,23 @@ History and the Plex connection are stored in SQLite, using Node's built-in
 still points at the old `status.db` file, the server refuses to start and says
 what to change. Set it to `./data/status.sqlite` (or remove the line), delete the
 old file, and click **Connect Plex** once, unless `PLEX_TOKEN` is set in `.env`.
+
+## Security
+
+- **Optional login:** set both `DASHBOARD_USER` and `DASHBOARD_PASSWORD` in `.env`
+  to require HTTP Basic auth for the whole app (UI and API). Browsers show their
+  own login prompt. If only one of the two is set, the server refuses to start.
+- **Artwork proxies** (`/api/media/*/art`, `/api/plex/art`) add your API keys to
+  upstream requests, so they only forward image paths: `/MediaCover/<id>/<file>`
+  for Sonarr/Radarr and `/library/metadata/<id>/thumb|art/...` for Plex. They
+  only pass back image responses. The Plex token is sent as a header, never in a URL.
+- **Speed tests and Plex linking** can't be spammed:
+  - A manual test within a minute of the last one returns that result.
+  - Starting a Plex link is limited to 5 times per 10 minutes.
+  - The status check only answers for PINs this server issued.
+- **Data file:** the database stores Plex tokens, so its files are owner-only
+  (`600`), and a data directory the app creates is `700`.
+- **No CORS:** other websites open in your browser can't read the API.
 
 ## Tests
 

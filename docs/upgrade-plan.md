@@ -53,6 +53,14 @@ _Drafted 2026-11-27 against commit `4863c37`._
   - The art proxies are now one handler, cached for 1 day.
   - 63 tests pass, and all of the above was verified against the live servers.
 
+- **Phase 5 done** (2026-11-27).
+  - **Art proxies:** an allowlist after URL normalization (`security/artPaths.js`) and image-only responses. Live, `/api/v3/config/host`, `../` and double-encoded traversal and Plex `/accounts` used to return data; now they all get 400.
+  - **Plex token:** sent only as a header, for every Plex request.
+  - **Abuse limits:** `POST /plex/auth/start` is limited to 5 per 10 min; `/plex/auth/status` only accepts PINs this server issued (404 otherwise); a manual speed test within 60 s returns the stored result.
+  - **Login:** optional Basic auth via `DASHBOARD_USER`/`DASHBOARD_PASSWORD`, compared in constant time; the server won't start if only one is set.
+  - **Files and headers:** DB files are `0600`, a new data dir is `0700`, and `x-powered-by` is disabled.
+  - 72 tests pass.
+
 ---
 
 ## Current → target versions
@@ -144,7 +152,7 @@ _Drafted 2026-11-27 against commit `4863c37`._
 - Combine the three near-identical art proxies into one handler with a per-service allowlist (see Phase 5) and longer `cache-control` (artwork URLs are versioned).
 - Fetch `getPlexAuthState()` once per request, not once per item.
 
-## Phase 5: Security hardening
+## Phase 5: Security hardening (done; see Status)
 
 - **Art-proxy SSRF:** `/api/media/sonarr/art?path=/api/v3/config/host` currently returns Sonarr config using your API key. The same works for Radarr and Plex. Allowlist path prefixes: `/MediaCover/` for Sonarr and Radarr; `/library/metadata/…/(thumb|art)` and `/photo/` for Plex. Reject anything else, and send the Plex token only as a header, not in the query string.
 - Remove CORS (Phase 2).

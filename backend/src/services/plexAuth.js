@@ -28,11 +28,30 @@ const getHost = (url) => {
   }
 };
 
+// PINs this server created, so the status endpoint can't be used to poll
+// arbitrary plex.tv PINs. pinId -> expiry (epoch ms).
+const PIN_FALLBACK_TTL_MS = 30 * 60 * 1000;
+const issuedPins = new Map();
+
+export class UnknownPinError extends Error {
+  constructor() {
+    super("Unknown or expired Plex PIN; start the Plex connection again");
+    this.name = "UnknownPinError";
+  }
+}
+
+const forgetExpiredPins = (now = Date.now()) => {
+  for (const [pinId, expiresAt] of issuedPins) if (expiresAt <= now) issuedPins.delete(pinId);
+};
+
 export const startPlexDeviceAuth = async () => {
   const pin = await postJson(`${PLEX_TV_URL}/api/v2/pins?strong=true`, {
     headers: PLEX_HEADERS,
     timeoutMs: PLEX_TV_TIMEOUT_MS
   });
+  forgetExpiredPins();
+  const expiresAt = Date.parse(pin.expiresAt || "");
+  issuedPins.set(String(pin.id), Number.isFinite(expiresAt) ? expiresAt : Date.now() + PIN_FALLBACK_TTL_MS);
   return {
     pinId: pin.id,
     code: pin.code,
@@ -77,6 +96,8 @@ const resolvePlexServer = async (accountToken) => {
 };
 
 export const checkPlexDeviceAuthStatus = async (pinId) => {
+  forgetExpiredPins();
+  if (!issuedPins.has(String(pinId))) throw new UnknownPinError();
   const pin = await getJson(`${PLEX_TV_URL}/api/v2/pins/${encodeURIComponent(pinId)}`, {
     headers: PLEX_HEADERS,
     timeoutMs: PLEX_TV_TIMEOUT_MS
@@ -86,6 +107,7 @@ export const checkPlexDeviceAuthStatus = async (pinId) => {
   }
 
   const resolved = await resolvePlexServer(pin.authToken);
+  issuedPins.delete(String(pinId));
   setKv(PLEX_AUTH_KEY, {
     connected: true,
     accountToken: pin.authToken,
