@@ -3,7 +3,10 @@
 Standalone Vue + Node.js dashboard for a home Ubuntu media server stack:
 Sonarr, Radarr, Whisparr, Overseerr, Bazarr, SABnzbd, Plex, and Jellyfin.
 
-Requires Node.js 20+.
+Requires **Node.js 26+** (see `.nvmrc`) and **pnpm 12** (pinned via `packageManager`).
+
+> **LAN only.** The dashboard has no authentication. Don't port-forward it or
+> expose it outside your home network.
 
 ## Features
 
@@ -11,27 +14,57 @@ Requires Node.js 20+.
 - Service status checks for media applications
 - Media summary aggregation
 - Scheduled network ping checks + uptime history
-- Scheduled speed tests with historical storage in SQLite
+- Scheduled speed tests with stored history
 - Dark mode default with light mode toggle
 
 ## Project Structure
 
-- `frontend/` Vue 3 dashboard (Vite)
-- `backend/` Express API + schedulers + SQLite persistence
-- `docs/` deployment notes
+- `frontend/` Vue 3 dashboard (Vite 8)
+- `backend/` Express 5 API + schedulers + local data store
+- `docs/` deployment notes and the [upgrade plan](docs/upgrade-plan.md)
+- `scripts/` deploy script and `pnpmw` (runs pnpm without a global install)
 
 ## Setup
 
 ```bash
-corepack enable
+nvm use
 cp .env.example .env
-pnpm install
-pnpm dev
+./scripts/pnpmw install
+./scripts/pnpmw dev
 ```
 
-`pnpm dev` runs backend on `3001` and frontend on `5173` by default.
-The backend watches `/.env` in dev mode, so env edits should auto-restart the API process.
-Backend env loading checks both root `.env` and `backend/.env` (root file is preferred).
+Node 26 no longer bundles corepack, so `corepack enable` isn't available.
+`scripts/pnpmw` uses a working `pnpm` if one is installed, and otherwise runs
+the pinned version through `npm exec`. A global `pnpm` (`npm install -g pnpm@12`)
+works too; any examples below that say `pnpm` can also be run as `./scripts/pnpmw`.
+
+`pnpm dev` runs the backend on `3001` and the frontend on `5173`. The Vite dev
+server proxies `/api` to the backend; set `VITE_API_PROXY_TARGET` to point it elsewhere.
+In dev mode the backend restarts when the root `.env` or anything in `backend/src` changes.
+When run from `backend/`, env loading checks the root `.env` first, then `backend/.env`.
+
+### Troubleshooting
+
+If Vite fails with `Cannot find native binding`, dependencies were installed
+under an older Node, which silently skips Rolldown's native binary. Switch to
+Node 26 (`nvm use`) and run `./scripts/pnpmw install --force`.
+
+## Data storage
+
+History and the Plex connection are stored in a JSON file at `SQLITE_PATH`
+(default `./data/status.db`), despite the name. Data is kept for 40 days. The
+path is resolved against the process's working directory: `backend/data/` in
+dev, `<repo>/data/` under systemd. A move to real SQLite is planned (see
+[docs/upgrade-plan.md](docs/upgrade-plan.md)); that move will start history fresh.
+
+## Tests
+
+```bash
+pnpm test
+```
+
+Backend tests use Node's built-in test runner (`backend/tests/`). The frontend
+has no tests yet.
 
 ## Production
 
@@ -39,7 +72,8 @@ Backend env loading checks both root `.env` and `backend/.env` (root file is pre
 bash ./scripts/deploy-ubuntu.sh
 ```
 
-Server binds to `PORT` (default `80`).
-The deploy script installs dependencies, builds the app, writes a systemd unit,
-and enables autostart for `media-server-status`.
-It does not require globally installed `pnpm` or `corepack` on the target host.
+- **Requires Node 26+ on the server.** The script checks this and stops if it finds an older version.
+- The server binds to `PORT` (default `80`).
+- The script installs dependencies, builds the app, writes a systemd unit, and
+  enables autostart for `media-server-status`.
+- It doesn't need `pnpm` or `corepack` installed globally on the target host.
