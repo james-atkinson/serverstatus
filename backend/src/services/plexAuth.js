@@ -1,5 +1,5 @@
 import { getJson, postJson } from "../lib/http.js";
-import { readStore, writeStore } from "../db/sqlite.js";
+import { getKv, setKv } from "../db/repositories.js";
 import { services } from "../config/env.js";
 
 const PLEX_CLIENT_ID = "media-server-status-local";
@@ -16,6 +16,9 @@ const PLEX_TV_URL = "https://plex.tv";
 const PLEX_TV_TIMEOUT_MS = 10000;
 
 const serviceById = Object.fromEntries(services.map((service) => [service.id, service]));
+
+const PLEX_AUTH_KEY = "plex_auth";
+const readPlexAuth = () => getKv(PLEX_AUTH_KEY) || {};
 
 const getHost = (url) => {
   try {
@@ -83,16 +86,14 @@ export const checkPlexDeviceAuthStatus = async (pinId) => {
   }
 
   const resolved = await resolvePlexServer(pin.authToken);
-  writeStore((store) => {
-    store.plex_auth = {
-      connected: true,
-      accountToken: pin.authToken,
-      serverToken: resolved.serverToken,
-      serverUrl: resolved.serverUrl,
-      serverId: resolved.serverId,
-      serverName: resolved.serverName,
-      updatedAt: new Date().toISOString()
-    };
+  setKv(PLEX_AUTH_KEY, {
+    connected: true,
+    accountToken: pin.authToken,
+    serverToken: resolved.serverToken,
+    serverUrl: resolved.serverUrl,
+    serverId: resolved.serverId,
+    serverName: resolved.serverName,
+    updatedAt: new Date().toISOString()
   });
 
   return {
@@ -104,7 +105,7 @@ export const checkPlexDeviceAuthStatus = async (pinId) => {
 };
 
 export const getPlexAuthState = () => {
-  const state = readStore().plex_auth || {};
+  const state = readPlexAuth();
   const fallback = serviceById.plex?.token
     ? {
         connected: true,
@@ -128,7 +129,7 @@ export const getPlexAuthState = () => {
 };
 
 export const getPlexConnection = () => {
-  const state = readStore().plex_auth || {};
+  const state = readPlexAuth();
   if (state.connected && state.serverToken && state.serverUrl) {
     return {
       token: state.serverToken,

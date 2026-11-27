@@ -479,7 +479,8 @@ const pingCharts = computed(() => {
   }
 
   return Array.from(grouped.entries()).map(([target, targetRows]) => {
-    const ordered = targetRows.slice().sort((a, b) => a.ts.localeCompare(b.ts)).slice(-180);
+    // The API already averages the range into at most ~200 points per target.
+    const ordered = targetRows.slice().sort((a, b) => a.ts.localeCompare(b.ts));
     const maxLatency = Math.max(1, ...ordered.map((row) => (typeof row.latencyMs === "number" ? row.latencyMs : 0)));
     const denominator = Math.max(1, ordered.length - 1);
     const linePoints = ordered
@@ -491,9 +492,9 @@ const pingCharts = computed(() => {
       })
       .join(" ");
 
-    const successes = ordered.filter((row) => row.success).length;
-    const uptimePct = ordered.length ? Number(((successes / ordered.length) * 100).toFixed(2)) : 0;
-    const latest = ordered[ordered.length - 1];
+    // Uptime over the whole range comes from the API; loss is from the latest check.
+    const uptimePct = networkHistory.value?.uptimeByTarget?.[target] ?? 0;
+    const latest = (network.value?.checks || []).find((check) => check.target === target);
 
     return {
       target,

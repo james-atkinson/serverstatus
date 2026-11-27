@@ -50,4 +50,4 @@ sudo systemctl status media-server-status
 
 ## 5) Back up telemetry DB
 
-Back up `data/status.db` regularly (for example via cron + `sqlite3 .backup`).
+Back up `backend/data/status.sqlite` regularly (for example via cron + `sqlite3 status.sqlite ".backup status-backup.sqlite"`).

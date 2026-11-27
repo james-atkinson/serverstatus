@@ -102,17 +102,16 @@ apiRouter.get("/network/current", async (_req, res) => {
   res.json({ checks: filteredChecks, speed });
 });
 
-apiRouter.get("/network/history", async (req, res) => {
+apiRouter.get("/network/history", (req, res) => {
   const hours = asHours(req.query.range);
-  const [checks, speed] = await Promise.all([networkHistory(hours), speedHistory(hours)]);
-  const configuredTargets = new Set(config.pingTargets);
-  const filteredChecks = checks.filter((check) => configuredTargets.has(check.target));
-  const successes = filteredChecks.filter((entry) => entry.success).length;
-  const uptimePct = filteredChecks.length ? Number(((successes / filteredChecks.length) * 100).toFixed(2)) : null;
+  const history = networkHistory({ hours, targets: config.pingTargets });
   res.json({
-    network: filteredChecks,
-    speed,
-    uptimePct
+    // Averaged buckets per target (at most HISTORY_MAX_POINTS each), not raw checks.
+    network: history.points,
+    bucketSec: history.bucketSec,
+    speed: speedHistory({ hours }),
+    uptimePct: history.uptimePct,
+    uptimeByTarget: history.uptimeByTarget
   });
 });
 

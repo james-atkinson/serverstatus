@@ -52,11 +52,20 @@ Node 26 (`nvm use`) and run `./scripts/pnpmw install --force`.
 
 ## Data storage
 
-History and the Plex connection are stored in a JSON file at `SQLITE_PATH`
-(default `./data/status.db`), despite the name. Data is kept for 40 days. The
-path is resolved against the process's working directory: `backend/data/` in
-dev, `<repo>/data/` under systemd. A move to real SQLite is planned (see
-[docs/upgrade-plan.md](docs/upgrade-plan.md)); that move will start history fresh.
+History and the Plex connection are stored in SQLite, using Node's built-in
+`node:sqlite`, so no native build is needed.
+
+- The file is at `SQLITE_PATH`, default `./data/status.sqlite`. Relative paths
+  resolve against `backend/`, so dev and systemd use the same file:
+  `backend/data/status.sqlite`.
+- Check history is kept for 40 days, and old rows are pruned hourly.
+- The history API averages long ranges into at most about 200 points per ping
+  target, so the dashboard doesn't download every raw check.
+
+**Upgrading from the old JSON store:** history was not migrated. If `SQLITE_PATH`
+still points at the old `status.db` file, the server refuses to start and says
+what to change. Set it to `./data/status.sqlite` (or remove the line), delete the
+old file, and click **Connect Plex** once, unless `PLEX_TOKEN` is set in `.env`.
 
 ## Tests
 

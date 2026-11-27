@@ -1,64 +1,125 @@
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { config } from "../config/env.js";
 
-const dbPath = path.resolve(process.cwd(), config.sqlitePath);
-fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+// Relative paths resolve against backend/, so dev and the systemd unit (which
+// runs from the repo root) use the same file.
+const backendDir = path.resolve(import.meta.dirname, "../..");
 
-const defaultStore = {
-  network_checks: [],
-  speed_tests: [],
-  service_checks: [],
-  plex_auth: {
-    connected: false,
-    accountToken: null,
-    serverToken: null,
-    serverUrl: null,
-    serverId: null,
-    serverName: null,
-    updatedAt: null
-  },
-  counters: {
-    network_checks: 0,
-    speed_tests: 0,
-    service_checks: 0
+const SCHEMA_VERSION = 1;
+
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS service_checks (
+    id           INTEGER PRIMARY KEY,
+    ts           INTEGER NOT NULL,   -- epoch ms
+    service_name TEXT    NOT NULL,
+    status       TEXT    NOT NULL,
+    response_ms  INTEGER,
+    error_text   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS service_checks_name_id ON service_checks (service_name, id);
+  CREATE INDEX IF NOT EXISTS service_checks_ts ON service_checks (ts);
+
+  CREATE TABLE IF NOT EXISTS network_checks (
+    id              INTEGER PRIMARY KEY,
+    ts              INTEGER NOT NULL,
+    target          TEXT    NOT NULL,
+    latency_ms      REAL,
+    packet_loss_pct REAL,
+    success         INTEGER NOT NULL  -- 0 or 1
+  );
+  CREATE INDEX IF NOT EXISTS network_checks_target_ts ON network_checks (target, ts);
+  CREATE INDEX IF NOT EXISTS network_checks_ts ON network_checks (ts);
+
+  CREATE TABLE IF NOT EXISTS speed_tests (
+    id            INTEGER PRIMARY KEY,
+    ts            INTEGER NOT NULL,
+    download_mbps REAL,
+    upload_mbps   REAL,
+    ping_ms       REAL,
+    jitter_ms     REAL,
+    server_name   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS speed_tests_ts ON speed_tests (ts);
+
+  -- Small JSON values, e.g. the Plex connection.
+  CREATE TABLE IF NOT EXISTS kv (
+    key        TEXT PRIMARY KEY,
+    value      TEXT    NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+`;
+
+export class LegacyDataFileError extends Error {
+  constructor(dbPath) {
+    super(
+      `SQLITE_PATH points at the old JSON data file (${dbPath}).\n` +
+        "History now lives in SQLite and starts fresh. Set SQLITE_PATH to a new file " +
+        "(the default is ./data/status.sqlite) or remove it from .env, then delete the old file."
+    );
+    this.name = "LegacyDataFileError";
   }
-};
+}
 
-let store = structuredClone(defaultStore);
+export const resolveDbPath = (configuredPath) =>
+  configuredPath === ":memory:" ? configuredPath : path.resolve(backendDir, configuredPath);
 
-const persist = () => {
-  const tempPath = `${dbPath}.tmp`;
-  fs.writeFileSync(tempPath, JSON.stringify(store), "utf8");
-  fs.renameSync(tempPath, dbPath);
-};
-
-export const initDb = async () => {
-  if (!fs.existsSync(dbPath)) {
-    persist();
-    return;
-  }
-
+const looksLikeLegacyJson = (dbPath) => {
+  if (dbPath === ":memory:" || !fs.existsSync(dbPath)) return false;
+  const fd = fs.openSync(dbPath, "r");
   try {
-    const raw = fs.readFileSync(dbPath, "utf8");
-    const parsed = JSON.parse(raw);
-    store = {
-      ...structuredClone(defaultStore),
-      ...parsed,
-      counters: {
-        ...defaultStore.counters,
-        ...(parsed?.counters || {})
-      }
-    };
-  } catch {
-    store = structuredClone(defaultStore);
-    persist();
+    const head = Buffer.alloc(16);
+    const bytes = fs.readSync(fd, head, 0, head.length, 0);
+    return head.subarray(0, bytes).toString("utf8").trimStart().startsWith("{");
+  } finally {
+    fs.closeSync(fd);
   }
 };
 
-export const readStore = () => store;
+/** Opens (creating if needed) a database at `dbPath` and applies the schema. */
+export const openDb = (dbPath) => {
+  if (looksLikeLegacyJson(dbPath)) throw new LegacyDataFileError(dbPath);
+  if (dbPath !== ":memory:") fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
-export const writeStore = (updater) => {
-  updater(store);
-  persist();
+  const database = new DatabaseSync(dbPath);
+  database.exec("PRAGMA journal_mode = WAL");
+  database.exec("PRAGMA synchronous = NORMAL");
+  database.exec("PRAGMA busy_timeout = 5000");
+
+  const { user_version: version } = database.prepare("PRAGMA user_version").get();
+  if (version > SCHEMA_VERSION) {
+    throw new Error(`Database schema v${version} is newer than this app supports (v${SCHEMA_VERSION}).`);
+  }
+  database.exec(SCHEMA);
+  database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  return database;
+};
+
+let db = null;
+
+/** Opens the app database. Tests may pass ":memory:". */
+export const initDb = (dbPath = resolveDbPath(config.sqlitePath)) => {
+  db?.close();
+  db = openDb(dbPath);
+  return db;
+};
+
+export const getDb = () => {
+  if (!db) throw new Error("Database not initialized; call initDb() first.");
+  return db;
+};
+
+/** Runs `fn` inside a transaction, committing on success and rolling back on error. */
+export const transaction = (fn) => {
+  const database = getDb();
+  database.exec("BEGIN");
+  try {
+    const result = fn(database);
+    database.exec("COMMIT");
+    return result;
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
 };

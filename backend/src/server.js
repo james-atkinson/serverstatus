@@ -2,12 +2,18 @@ import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateConfig, config } from "./config/env.js";
-import { initDb } from "./db/sqlite.js";
+import { initDb, LegacyDataFileError } from "./db/sqlite.js";
 import { apiRouter } from "./routes/api.js";
 import { startScheduler } from "./jobs/scheduler.js";
 
 validateConfig();
-await initDb();
+try {
+  initDb();
+} catch (error) {
+  if (!(error instanceof LegacyDataFileError)) throw error;
+  console.error(error.message);
+  process.exit(1);
+}
 
 const app = express();
 // No CORS middleware: the UI is served from this origin in production and via

@@ -23,6 +23,19 @@ _Drafted 2026-11-27 against commit `4863c37`._
   - Env files are now resolved from the source tree, not the working directory.
   - `pnpm audit`: no known vulnerabilities. 38 tests pass. API snapshots against the live servers are identical to the pre-Phase-2 baseline.
   - Fixed along the way: `CHECK_INTERVAL_SEC` below 60 now works (minimum 10 s), `SPEEDTEST_INTERVAL_MIN` of 60 or more now works, and a failing scheduled job no longer crashes the process.
+- **Phase 3 done** (2026-11-27).
+  - `node:sqlite` store: WAL mode, prepared statements, epoch-ms `INTEGER` timestamps, indexes, a `kv` table for `plex_auth`, and `PRAGMA user_version` = 1.
+  - Pruned hourly (40-day retention).
+  - `/api/network/history` now returns averaged buckets (at most 200 per target) plus `bucketSec`, `uptimePct` and `uptimeByTarget`. Uptime is computed in SQL over the whole range.
+  - The frontend reads per-target uptime from the API and loss from the latest check. It no longer charts only the last 180 raw rows.
+  - Default path is `./data/status.sqlite`, resolved against `backend/`, which also fixes the cwd-relative data-path bug from Phase 4.
+  - Startup refuses the old JSON file with a clear message.
+  - 50 tests pass.
+  - Verified against the live servers:
+    - media and meta endpoints identical to the baseline
+    - Plex endpoints identical once the connection is in the new `kv` table
+    - the legacy-file guard exits 1 without touching the old file
+  - **Your action:** change `SQLITE_PATH` in your `.env` (local and server) to `./data/status.sqlite` or remove it, delete the old `status.db`, and reconnect Plex once.
 - **Registry note:** the global npm registry on the dev machine is the work Nexus mirror. It was intermittently unreachable and didn't have pnpm 12.23.0. For this repo, run with `pnpm_config_registry=https://registry.npmjs.org/` and `npm_config_registry=https://registry.npmjs.org/`. pnpm 11+ ignores `npm_config_*`.
 - **Found while verifying, added to Phase 4:**
   - Jellyfin is "up", but `jellyfinMovieCount`/`jellyfinSeriesCount` come back `null`.
@@ -111,7 +124,7 @@ _Drafted 2026-11-27 against commit `4863c37`._
 | [plexData.js:105](../backend/src/services/plexData.js:105) | Empty sessions (the common case) always trigger a second `/status/sessions/all` call | Drop it, or only call it if the first request failed |
 | [networkTelemetry.js:132](../backend/src/services/networkTelemetry.js:132) | "Ping" is one full HTTPS request including the TLS handshake; jitter is always `null` | Take ~10 small requests on a kept-alive connection; report the median and stddev |
 | [networkTelemetry.js:100](../backend/src/services/networkTelemetry.js:100) | Manual and scheduled speed tests can overlap; every `node --watch` restart in dev triggers a 25 MB download | Single-flight lock; skip the boot-time run if a recent result exists |
-| [sqlite.js:5](../backend/src/db/sqlite.js:5) | Data path is relative to `cwd`: dev writes `backend/data/`, the systemd unit writes `<repo>/data/` | Resolve relative to the backend dir, or require an absolute path |
+| ~~sqlite.js:5~~ | ~~Data path is relative to `cwd`~~ | **Fixed in Phase 3**: relative paths now resolve against `backend/` |
 
 **Performance**
 
