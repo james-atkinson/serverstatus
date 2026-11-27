@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   asInt,
+  buildServices,
   config,
   ensureHttpUrl,
   parseCsv,
@@ -24,10 +25,29 @@ test("includes expected service ids", () => {
     "bazarr",
     "sabnzbd",
     "plex",
-    "jellyfin"
+    "jellyfin",
+    "ersatztv"
   ]) {
     assert.ok(ids.includes(required));
   }
+});
+
+test("keyed services are enabled by their key, keyless ones by their URL", () => {
+  const byId = (env) => Object.fromEntries(buildServices(env).map((service) => [service.id, service]));
+
+  const none = byId({});
+  assert.equal(none.sonarr.enabled, false);
+  assert.equal(none.ersatztv.enabled, false);
+  assert.equal(none.ersatztv.url, "http://192.168.1.5:8409");
+
+  const set = byId({ SONARR_API_KEY: "k", ERSATZTV_URL: "http://tv.lan:8409/" });
+  assert.equal(set.sonarr.enabled, true);
+  assert.equal(set.ersatztv.enabled, true);
+  assert.equal(set.ersatztv.url, "http://tv.lan:8409");
+  assert.equal(set.ersatztv.token, "");
+
+  // A URL alone doesn't enable a service that needs a key.
+  assert.equal(byId({ SONARR_URL: "http://sonarr.lan" }).sonarr.enabled, false);
 });
 
 test("asInt parses integers and falls back on garbage", () => {

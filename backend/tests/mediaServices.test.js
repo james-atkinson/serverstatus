@@ -25,4 +25,9 @@ test("healthEndpoint uses an authenticated endpoint for each service", () => {
   assert.equal(healthEndpoint(service("jellyfin")), "/System/Info");
   assert.equal(healthEndpoint(service("plex")), "/");
   assert.equal(healthEndpoint(service("sabnzbd", "a&b")), "/api?mode=version&output=json&apikey=a%26b");
+  assert.equal(healthEndpoint(service("ersatztv", "")), "/iptv/channels.m3u");
+});
+
+test("keyless services send no auth headers", () => {
+  assert.deepEqual(authHeaders(service("ersatztv", "")), {});
 });

@@ -1,7 +1,7 @@
 # Media Server Status
 
 Standalone Vue + Node.js dashboard for a home Ubuntu media server stack:
-Sonarr, Radarr, Whisparr, Overseerr, Bazarr, SABnzbd, Plex, and Jellyfin.
+Sonarr, Radarr, Whisparr, Overseerr, Bazarr, SABnzbd, Plex, Jellyfin, and ErsatzTV.
 
 Requires **Node.js 26+** (see `.nvmrc`) and **pnpm 12** (pinned via `packageManager`).
 

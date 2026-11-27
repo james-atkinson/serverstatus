@@ -22,6 +22,12 @@ before(async () => {
     } else if (url.pathname === "/image") {
       res.setHeader("content-type", "image/png");
       res.end(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    } else if (url.pathname === "/playlist.m3u") {
+      res.setHeader("content-type", "application/x-mpegurl; charset=utf-8");
+      res.end("#EXTM3U\n");
+    } else if (url.pathname === "/spa") {
+      res.setHeader("content-type", "text/html; charset=utf-8");
+      res.end("<!doctype html>");
     } else if (url.pathname === "/slow") {
       setTimeout(() => res.end("late"), 500);
     } else {
@@ -73,6 +79,14 @@ test("non-2xx responses reject with HttpError carrying the status", async () => 
 
 test("ping resolves for a 2xx response", async () => {
   await ping(`${base}/image`);
+});
+
+test("ping with expectContentType rejects a 200 of the wrong type", async () => {
+  await ping(`${base}/playlist.m3u`, { expectContentType: /mpegurl/i });
+  await assert.rejects(
+    ping(`${base}/spa`, { expectContentType: /mpegurl/i }),
+    /Unexpected response \(text\/html; charset=utf-8\)/
+  );
 });
 
 test("timeouts reject with a readable message", async () => {

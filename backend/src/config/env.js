@@ -105,21 +105,26 @@ export const config = {
     .filter(Boolean)
 };
 
-export const services = Object.entries(SERVICE_DEFAULTS).map(([key, spec]) => {
-  const urlEnv = `${key.toUpperCase()}_URL`;
-  const serviceUrl = process.env[urlEnv] || spec.url;
-  const token = process.env[spec.envKey] || "";
+export const buildServices = (env = process.env) =>
+  Object.entries(SERVICE_DEFAULTS).map(([key, spec]) => {
+    const urlEnv = `${key.toUpperCase()}_URL`;
+    const serviceUrl = env[urlEnv] || spec.url;
+    const token = spec.envKey ? env[spec.envKey] || "" : "";
 
-  return {
-    id: key,
-    name: spec.name,
-    type: spec.type,
-    url: ensureHttpUrl(serviceUrl, urlEnv),
-    authEnvKey: spec.envKey,
-    token,
-    enabled: Boolean(token)
-  };
-});
+    return {
+      id: key,
+      name: spec.name,
+      type: spec.type,
+      url: ensureHttpUrl(serviceUrl, urlEnv),
+      authEnvKey: spec.envKey,
+      urlEnvKey: urlEnv,
+      token,
+      // Services with an API key are enabled by the key; keyless ones by their URL.
+      enabled: spec.envKey ? Boolean(token) : Boolean(env[urlEnv])
+    };
+  });
+
+export const services = buildServices();
 
 export const validateConfig = () => {
   if (!config.pingTargets.length) {

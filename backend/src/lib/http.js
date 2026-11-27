@@ -43,10 +43,18 @@ export const request = async (url, { method = "GET", headers, params, body, time
   return response;
 };
 
-/** Resolves once the endpoint answers with 2xx; the body is discarded. */
-export const ping = async (url, options) => {
+/**
+ * Resolves once the endpoint answers with 2xx; the body is discarded.
+ * `expectContentType` (a RegExp) also requires a matching Content-Type, for
+ * apps whose web UI answers 200 with HTML for any unknown path.
+ */
+export const ping = async (url, { expectContentType, ...options } = {}) => {
   const response = await request(url, options);
   await response.body?.cancel();
+  const type = response.headers.get("content-type") || "";
+  if (expectContentType && !expectContentType.test(type)) {
+    throw new Error(`Unexpected response (${type || "no content type"})`);
+  }
 };
 
 export const getJson = async (url, { headers, ...options } = {}) => {

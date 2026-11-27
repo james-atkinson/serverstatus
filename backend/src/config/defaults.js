@@ -6,7 +6,9 @@ export const SERVICE_DEFAULTS = {
   bazarr: { name: "Bazarr", url: "http://192.168.1.5:6767", envKey: "BAZARR_API_KEY", type: "bazarr" },
   sabnzbd: { name: "SABnzbd", url: "http://192.168.1.5:8080", envKey: "SABNZBD_API_KEY", type: "sabnzbd" },
   plex: { name: "Plex", url: "http://192.168.1.5:32400", envKey: "PLEX_TOKEN", type: "plex" },
-  jellyfin: { name: "Jellyfin", url: "http://192.168.1.5:8096", envKey: "JELLYFIN_API_KEY", type: "jellyfin" }
+  jellyfin: { name: "Jellyfin", url: "http://192.168.1.5:8096", envKey: "JELLYFIN_API_KEY", type: "jellyfin" },
+  // No API key: enabled by setting ERSATZTV_URL.
+  ersatztv: { name: "ErsatzTV", url: "http://192.168.1.5:8409", envKey: null, type: "ersatztv" }
 };
 
 export const APP_DEFAULTS = {

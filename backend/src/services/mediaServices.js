@@ -22,8 +22,14 @@ export const healthEndpoint = (service) => {
   if (service.type === "plex") return "/";
   if (service.type === "jellyfin") return "/System/Info";
   if (service.type === "bazarr") return "/api/system/status";
+  // ErsatzTV has no API key; its IPTV playlist only serves when the app and its
+  // database are working (unknown paths get the web UI with a 200 instead).
+  if (service.type === "ersatztv") return "/iptv/channels.m3u";
   return "/api/v3/system/status";
 };
+
+// Content types a healthy response must have, where a 200 alone proves nothing.
+const EXPECTED_CONTENT_TYPE = { ersatztv: /mpegurl/i };
 
 export const checkServices = async () => {
   const now = new Date().toISOString();
@@ -42,14 +48,15 @@ export const checkServices = async () => {
           checkedAt: now,
           status: "disabled",
           responseMs: null,
-          errorText: "Missing API token"
+          errorText: `Set ${service.authEnvKey || service.urlEnvKey} in .env`
         };
       }
 
       const start = Date.now();
       try {
         await ping(`${effectiveUrl}${healthEndpoint(service)}`, {
-          headers: authHeaders(service, effectiveToken)
+          headers: authHeaders(service, effectiveToken),
+          expectContentType: EXPECTED_CONTENT_TYPE[service.type]
         });
 
         return {
