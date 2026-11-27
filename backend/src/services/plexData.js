@@ -9,7 +9,7 @@ const xmlParser = new XMLParser({
 
 const plexClient = axios.create({ timeout: 10000 });
 
-const asArray = (value) => {
+export const asArray = (value) => {
   if (!value) return [];
   return Array.isArray(value) ? value : [value];
 };
@@ -44,7 +44,7 @@ const buildPlexWebUrl = (entry, serverId) => {
   return `https://app.plex.tv/desktop/#!/details?key=${encodeURIComponent(key)}`;
 };
 
-const pickArt = (entry) => {
+export const pickArt = (entry) => {
   const candidates = [
     entry?.grandparentThumb,
     entry?.parentThumb,

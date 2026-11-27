@@ -35,6 +35,13 @@ if [[ -z "${NODE_BIN}" ]]; then
   exit 1
 fi
 
+REQUIRED_NODE_MAJOR=26
+NODE_MAJOR="$("${NODE_BIN}" -p 'process.versions.node.split(".")[0]')"
+if (( NODE_MAJOR < REQUIRED_NODE_MAJOR )); then
+  printf "[deploy] Node %s+ is required (found %s at %s).\n" "${REQUIRED_NODE_MAJOR}" "$("${NODE_BIN}" -v)" "${NODE_BIN}" >&2
+  exit 1
+fi
+
 log "Preparing environment file"
 if [[ ! -f "${ENV_FILE}" ]]; then
   if [[ -f "$REPO_ROOT/.env.example" ]]; then

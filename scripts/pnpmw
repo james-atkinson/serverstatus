@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PNPM_VERSION="${PNPM_VERSION:-10.7.0}"
+PNPM_VERSION="${PNPM_VERSION:-12.23.0}"
 
-if command -v pnpm >/dev/null 2>&1; then
+# Only use a runner that actually works: a stale corepack shim left over from an
+# older Node can be on PATH but unable to launch pnpm 11+ (which is pure ESM).
+if command -v pnpm >/dev/null 2>&1 && pnpm --version >/dev/null 2>&1; then
   exec pnpm "$@"
 fi
 
-if command -v corepack >/dev/null 2>&1; then
+if command -v corepack >/dev/null 2>&1 && corepack pnpm --version >/dev/null 2>&1; then
   exec corepack pnpm "$@"
 fi
 

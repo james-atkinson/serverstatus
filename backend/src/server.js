@@ -12,7 +12,6 @@ await initDb();
 
 const app = express();
 app.use(cors());
-app.use(express.json());
 app.use("/api", apiRouter);
 
 const __filename = fileURLToPath(import.meta.url);
@@ -20,7 +19,7 @@ const __dirname = path.dirname(__filename);
 const frontendDist = path.resolve(__dirname, "../../frontend/dist");
 app.use(express.static(frontendDist));
 
-app.get("*", (_req, res) => {
+app.get("/{*splat}", (_req, res) => {
   res.sendFile(path.join(frontendDist, "index.html"));
 });
 
@@ -29,7 +28,9 @@ app.use((error, _req, res, _next) => {
   res.status(500).json({ error: "Internal server error" });
 });
 
-app.listen(config.port, async () => {
+app.listen(config.port, async (error) => {
+  // Express 5 passes listen errors (e.g. EADDRINUSE) here instead of throwing.
+  if (error) throw error;
   console.log(`Media status server listening on port ${config.port}`);
   await startScheduler();
 });

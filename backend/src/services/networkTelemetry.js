@@ -15,7 +15,7 @@ const logPing = (message, payload = null) => {
   console.log(`[ping-debug] ${message}`);
 };
 
-const normalizePingTarget = (target) => {
+export const normalizePingTarget = (target) => {
   const raw = String(target || "").trim();
   if (!raw) return "";
   if (raw.includes("://")) {
@@ -28,7 +28,7 @@ const normalizePingTarget = (target) => {
   return raw.replace(/^\/+|\/+$/g, "");
 };
 
-const parsePing = (output) => {
+export const parsePing = (output) => {
   const lossMatch = output.match(/([0-9.]+)%\s+packet loss/);
   const latencyMatch = output.match(/=\s*[0-9.]+\/([0-9.]+)\/[0-9.]+\/[0-9.]+\s*ms/);
   return {

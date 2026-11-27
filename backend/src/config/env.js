@@ -14,12 +14,12 @@ for (const candidate of envCandidates) {
   }
 }
 
-const asInt = (value, fallback) => {
+export const asInt = (value, fallback) => {
   const parsed = Number.parseInt(value ?? "", 10);
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
-const ensureHttpUrl = (value, key) => {
+export const ensureHttpUrl = (value, key) => {
   try {
     const url = new URL(value);
     if (url.protocol !== "http:" && url.protocol !== "https:") {
@@ -31,16 +31,16 @@ const ensureHttpUrl = (value, key) => {
   }
 };
 
-const parseCsv = (value) =>
+export const parseCsv = (value) =>
   (value || "")
     .split(",")
     .map((entry) => entry.trim())
     .filter(Boolean);
 
-const parseMonitoredFilesystemPaths = () => {
+export const parseMonitoredFilesystemPaths = (env = process.env) => {
   const raw =
-    process.env.MONITORED_FILESYSTEM_PATHS ||
-    process.env.MONITORED_FILESYSTEMS_MAP ||
+    env.MONITORED_FILESYSTEM_PATHS ||
+    env.MONITORED_FILESYSTEMS_MAP ||
     APP_DEFAULTS.MONITORED_FILESYSTEM_PATHS;
 
   try {
@@ -58,8 +58,8 @@ const parseMonitoredFilesystemPaths = () => {
     );
     return normalized;
   } catch {
-    const fallbackFilesystems = parseCsv(process.env.MONITORED_FILESYSTEMS || APP_DEFAULTS.MONITORED_FILESYSTEMS);
-    const fallbackPaths = parseCsv(process.env.MONITORED_PATHS || APP_DEFAULTS.MONITORED_PATHS);
+    const fallbackFilesystems = parseCsv(env.MONITORED_FILESYSTEMS || APP_DEFAULTS.MONITORED_FILESYSTEMS);
+    const fallbackPaths = parseCsv(env.MONITORED_PATHS || APP_DEFAULTS.MONITORED_PATHS);
     if (!fallbackFilesystems.length) return {};
     return Object.fromEntries(
       fallbackFilesystems.map((fsName, index) => [fsName, index === 0 ? fallbackPaths : []])
