@@ -1,4 +1,4 @@
-import axios from "axios";
+import { getJson, postJson } from "../lib/http.js";
 import { readStore, writeStore } from "../db/sqlite.js";
 import { services } from "../config/env.js";
 
@@ -12,11 +12,8 @@ const PLEX_HEADERS = {
   "X-Plex-Device-Name": "Media Status Dashboard"
 };
 
-const plexTvClient = axios.create({
-  baseURL: "https://plex.tv",
-  timeout: 10000,
-  headers: PLEX_HEADERS
-});
+const PLEX_TV_URL = "https://plex.tv";
+const PLEX_TV_TIMEOUT_MS = 10000;
 
 const serviceById = Object.fromEntries(services.map((service) => [service.id, service]));
 
@@ -29,8 +26,10 @@ const getHost = (url) => {
 };
 
 export const startPlexDeviceAuth = async () => {
-  const response = await plexTvClient.post("/api/v2/pins?strong=true");
-  const pin = response.data;
+  const pin = await postJson(`${PLEX_TV_URL}/api/v2/pins?strong=true`, {
+    headers: PLEX_HEADERS,
+    timeoutMs: PLEX_TV_TIMEOUT_MS
+  });
   return {
     pinId: pin.id,
     code: pin.code,
@@ -40,10 +39,11 @@ export const startPlexDeviceAuth = async () => {
 };
 
 const resolvePlexServer = async (accountToken) => {
-  const response = await plexTvClient.get("/api/v2/resources?includeHttps=1&includeRelay=1", {
-    headers: { ...PLEX_HEADERS, "X-Plex-Token": accountToken }
+  const data = await getJson(`${PLEX_TV_URL}/api/v2/resources?includeHttps=1&includeRelay=1`, {
+    headers: { ...PLEX_HEADERS, "X-Plex-Token": accountToken },
+    timeoutMs: PLEX_TV_TIMEOUT_MS
   });
-  const resources = Array.isArray(response.data) ? response.data : [];
+  const resources = Array.isArray(data) ? data : [];
   const plexService = serviceById.plex;
   const preferredHost = getHost(plexService?.url || "");
   const servers = resources.filter((item) => (item?.provides || "").includes("server"));
@@ -74,8 +74,10 @@ const resolvePlexServer = async (accountToken) => {
 };
 
 export const checkPlexDeviceAuthStatus = async (pinId) => {
-  const response = await plexTvClient.get(`/api/v2/pins/${encodeURIComponent(pinId)}`);
-  const pin = response.data;
+  const pin = await getJson(`${PLEX_TV_URL}/api/v2/pins/${encodeURIComponent(pinId)}`, {
+    headers: PLEX_HEADERS,
+    timeoutMs: PLEX_TV_TIMEOUT_MS
+  });
   if (!pin?.authToken) {
     return { authorized: false, expired: Boolean(pin?.expired || pin?.expiredAt) };
   }

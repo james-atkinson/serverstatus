@@ -17,7 +17,12 @@ _Drafted 2026-11-27 against commit `4863c37`._
 - **Phases 0–1 done** on branch `upgrade/phase-0-1` (2026-11-27, not yet committed).
   - Node 26.13.1, pnpm 12.23.0, Vite 8.4, plugin-vue 6, Vue 3.5.46, Express 5.3, systeminformation 5.33.26, axios 1.21.1, fast-xml-parser 4.5.7.
   - Verification: 27 backend tests pass, and `pnpm install --frozen-lockfile` passes. API snapshots taken against the real servers before and after match: media summary and Plex history are byte-identical, and system health differs only in live readings. The Plex art proxy, the 500 error path, and the UI were also checked.
-- **Remaining audit findings (4)** are all in packages Phase 2 deletes: `concurrently` → shell-quote (critical/high, dev-only), `node-cron` → uuid (moderate), `fast-xml-parser` 4.x (low).
+- **Phase 2 done** (2026-11-27).
+  - Removed `axios`, `dotenv`, `cors`, `node-cron`, `fast-xml-parser` and `concurrently`. The backend's only runtime deps are now `express` and `systeminformation`.
+  - New `backend/src/lib/http.js` (fetch + timeouts) and `backend/src/jobs/every.js` (an interval runner that skips overlapping runs and logs errors).
+  - Env files are now resolved from the source tree, not the working directory.
+  - `pnpm audit`: no known vulnerabilities. 38 tests pass. API snapshots against the live servers are identical to the pre-Phase-2 baseline.
+  - Fixed along the way: `CHECK_INTERVAL_SEC` below 60 now works (minimum 10 s), `SPEEDTEST_INTERVAL_MIN` of 60 or more now works, and a failing scheduled job no longer crashes the process.
 - **Registry note:** the global npm registry on the dev machine is the work Nexus mirror. It was intermittently unreachable and didn't have pnpm 12.23.0. For this repo, run with `pnpm_config_registry=https://registry.npmjs.org/` and `npm_config_registry=https://registry.npmjs.org/`. pnpm 11+ ignores `npm_config_*`.
 - **Found while verifying, added to Phase 4:**
   - Jellyfin is "up", but `jellyfinMovieCount`/`jellyfinSeriesCount` come back `null`.

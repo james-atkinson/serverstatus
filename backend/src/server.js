@@ -1,5 +1,4 @@
 import express from "express";
-import cors from "cors";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateConfig, config } from "./config/env.js";
@@ -11,7 +10,8 @@ validateConfig();
 await initDb();
 
 const app = express();
-app.use(cors());
+// No CORS middleware: the UI is served from this origin in production and via
+// the Vite proxy in dev, so cross-origin reads of the API are not needed.
 app.use("/api", apiRouter);
 
 const __filename = fileURLToPath(import.meta.url);

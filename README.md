@@ -41,7 +41,8 @@ works too; any examples below that say `pnpm` can also be run as `./scripts/pnpm
 `pnpm dev` runs the backend on `3001` and the frontend on `5173`. The Vite dev
 server proxies `/api` to the backend; set `VITE_API_PROXY_TARGET` to point it elsewhere.
 In dev mode the backend restarts when the root `.env` or anything in `backend/src` changes.
-When run from `backend/`, env loading checks the root `.env` first, then `backend/.env`.
+The backend loads the root `.env` first, then `backend/.env`, from wherever it's started.
+Variables already set in the environment take precedence over both files.
 
 ### Troubleshooting
 

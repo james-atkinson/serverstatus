@@ -1,36 +1,36 @@
-import cron from "node-cron";
 import { config } from "../config/env.js";
 import { checkServices } from "../services/mediaServices.js";
 import { runPingChecks, runSpeedTest } from "../services/networkTelemetry.js";
 import { saveNetworkChecks, saveServiceChecks, saveSpeedTest } from "../db/repositories.js";
+import { every } from "./every.js";
+
+const MIN_CHECK_INTERVAL_SEC = 10;
+const MIN_SPEEDTEST_INTERVAL_MIN = 1;
 
 const runServiceChecks = async () => {
-  const checks = await checkServices();
-  await saveServiceChecks(checks);
+  await saveServiceChecks(await checkServices());
 };
 
 const runNetworkChecks = async () => {
-  const checks = await runPingChecks();
-  await saveNetworkChecks(checks);
+  await saveNetworkChecks(await runPingChecks());
 };
 
 const runSpeedChecks = async () => {
-  try {
-    const speed = await runSpeedTest();
-    await saveSpeedTest(speed);
-  } catch (error) {
-    console.warn("speedtest failed:", error.message);
-  }
+  await saveSpeedTest(await runSpeedTest());
 };
 
 export const startScheduler = async () => {
-  await runServiceChecks();
-  await runNetworkChecks();
-  await runSpeedChecks();
+  const checkMs = Math.max(MIN_CHECK_INTERVAL_SEC, config.checkIntervalSec) * 1000;
+  const speedMs = Math.max(MIN_SPEEDTEST_INTERVAL_MIN, config.speedtestIntervalMin) * 60 * 1000;
 
-  const checkMinutes = Math.max(1, Math.floor(config.checkIntervalSec / 60));
-  const speedMinutes = Math.max(1, Math.floor(config.speedtestIntervalMin));
-  cron.schedule(`*/${checkMinutes} * * * *`, runServiceChecks);
-  cron.schedule(`*/${checkMinutes} * * * *`, runNetworkChecks);
-  cron.schedule(`*/${speedMinutes} * * * *`, runSpeedChecks);
+  const jobs = [
+    every("service-checks", checkMs, runServiceChecks),
+    every("network-checks", checkMs, runNetworkChecks),
+    every("speedtest", speedMs, runSpeedChecks)
+  ];
+
+  // Run each job once at startup, in order, so the dashboard has data right away.
+  for (const job of jobs) {
+    await job.run();
+  }
 };

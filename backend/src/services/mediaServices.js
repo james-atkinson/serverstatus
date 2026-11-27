@@ -1,8 +1,6 @@
-import axios from "axios";
+import { ping } from "../lib/http.js";
 import { services } from "../config/env.js";
 import { getPlexConnection } from "./plexAuth.js";
-
-const client = axios.create({ timeout: 8000 });
 
 const getHeaders = (service, tokenOverride = null) => {
   const token = tokenOverride || service.token;
@@ -44,7 +42,7 @@ export const checkServices = async () => {
 
       const start = Date.now();
       try {
-        await client.get(`${effectiveUrl}${healthEndpoint(service)}`, {
+        await ping(`${effectiveUrl}${healthEndpoint(service)}`, {
           headers: getHeaders(service, effectiveToken)
         });
 

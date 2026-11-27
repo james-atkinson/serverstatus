@@ -1,16 +1,18 @@
-import dotenv from "dotenv";
 import fs from "node:fs";
 import path from "node:path";
 import { APP_DEFAULTS, SERVICE_DEFAULTS } from "./defaults.js";
 
-const envCandidates = [
-  path.resolve(process.cwd(), "../.env"),
-  path.resolve(process.cwd(), ".env")
-];
+// Resolved from this file, not the working directory, so the same files load
+// whether the server is started from the repo root or from backend/.
+// Variables already set in the environment (e.g. systemd's EnvironmentFile,
+// or PORT=3001 in dev) win: loadEnvFile never overwrites them, and the first
+// file to define a key wins over later ones.
+const backendDir = path.resolve(import.meta.dirname, "../..");
+const envCandidates = [path.resolve(backendDir, "../.env"), path.resolve(backendDir, ".env")];
 
 for (const candidate of envCandidates) {
   if (fs.existsSync(candidate)) {
-    dotenv.config({ path: candidate, override: false });
+    process.loadEnvFile(candidate);
   }
 }
 

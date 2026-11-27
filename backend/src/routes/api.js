@@ -1,5 +1,5 @@
 import { Router } from "express";
-import axios from "axios";
+import { getBuffer } from "../lib/http.js";
 import { getSystemHealth } from "../services/systemHealth.js";
 import { getConfiguredServices } from "../services/mediaServices.js";
 import { getMediaSummary } from "../services/mediaSummary.js";
@@ -64,14 +64,13 @@ apiRouter.get("/media/sonarr/art", async (req, res) => {
     return;
   }
 
-  const response = await axios.get(`${sonarr.url}${artPath}`, {
+  const art = await getBuffer(`${sonarr.url}${artPath}`, {
     headers: { "X-Api-Key": sonarr.token },
-    responseType: "arraybuffer",
-    timeout: 8000
+    timeoutMs: 8000
   });
-  res.setHeader("content-type", response.headers["content-type"] || "image/jpeg");
+  res.setHeader("content-type", art.contentType || "image/jpeg");
   res.setHeader("cache-control", "public, max-age=300");
-  res.send(Buffer.from(response.data));
+  res.send(art.body);
 });
 
 apiRouter.get("/media/radarr/art", async (req, res) => {
@@ -87,14 +86,13 @@ apiRouter.get("/media/radarr/art", async (req, res) => {
     return;
   }
 
-  const response = await axios.get(`${radarr.url}${artPath}`, {
+  const art = await getBuffer(`${radarr.url}${artPath}`, {
     headers: { "X-Api-Key": radarr.token },
-    responseType: "arraybuffer",
-    timeout: 8000
+    timeoutMs: 8000
   });
-  res.setHeader("content-type", response.headers["content-type"] || "image/jpeg");
+  res.setHeader("content-type", art.contentType || "image/jpeg");
   res.setHeader("cache-control", "public, max-age=300");
-  res.send(Buffer.from(response.data));
+  res.send(art.body);
 });
 
 apiRouter.get("/network/current", async (_req, res) => {
@@ -179,13 +177,12 @@ apiRouter.get("/plex/art", async (req, res) => {
     res.status(404).json({ error: "Plex is not connected" });
     return;
   }
-  const response = await axios.get(`${connection.url}${artPath}`, {
+  const art = await getBuffer(`${connection.url}${artPath}`, {
     headers: { "X-Plex-Token": connection.token },
     params: { "X-Plex-Token": connection.token },
-    responseType: "arraybuffer",
-    timeout: 10000
+    timeoutMs: 10000
   });
-  res.setHeader("content-type", response.headers["content-type"] || "image/jpeg");
+  res.setHeader("content-type", art.contentType || "image/jpeg");
   res.setHeader("cache-control", "public, max-age=300");
-  res.send(Buffer.from(response.data));
+  res.send(art.body);
 });

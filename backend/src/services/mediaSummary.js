@@ -1,14 +1,11 @@
-import axios from "axios";
+import { getJson } from "../lib/http.js";
 import { services } from "../config/env.js";
-
-const client = axios.create({ timeout: 8000 });
 
 const byId = Object.fromEntries(services.map((service) => [service.id, service]));
 
 const safeGet = async (url, options = {}) => {
   try {
-    const response = await client.get(url, options);
-    return response.data;
+    return await getJson(url, options);
   } catch {
     return null;
   }

@@ -1,13 +1,7 @@
-import axios from "axios";
-import { XMLParser } from "fast-xml-parser";
+import { getJson } from "../lib/http.js";
 import { getPlexAuthState, getPlexConnection } from "./plexAuth.js";
 
-const xmlParser = new XMLParser({
-  ignoreAttributes: false,
-  attributeNamePrefix: ""
-});
-
-const plexClient = axios.create({ timeout: 10000 });
+const PLEX_TIMEOUT_MS = 10000;
 
 export const asArray = (value) => {
   if (!value) return [];
@@ -22,11 +16,12 @@ const fetchPlexServerId = async () => {
   if (!connection?.url || !connection?.token) return null;
 
   try {
-    const response = await plexClient.get(`${connection.url}/`, {
-      headers: { Accept: "application/json", "X-Plex-Token": connection.token },
-      params: { "X-Plex-Token": connection.token }
+    const data = await getJson(`${connection.url}/`, {
+      headers: { "X-Plex-Token": connection.token },
+      params: { "X-Plex-Token": connection.token },
+      timeoutMs: PLEX_TIMEOUT_MS
     });
-    const container = response?.data?.MediaContainer || {};
+    const container = data?.MediaContainer || {};
     return container.machineIdentifier || container.clientIdentifier || null;
   } catch {
     return null;
@@ -59,39 +54,18 @@ export const pickArt = (entry) => {
   return { artPath: selected, artUrl: null };
 };
 
-const fetchPlexXml = async (endpoint, params = {}) => {
-  const connection = getPlexConnection();
-  if (!connection) {
-    throw new Error("Plex is not connected");
-  }
-  const response = await plexClient.get(`${connection.url}${endpoint}`, {
-    headers: { "X-Plex-Token": connection.token },
-    params: { ...params, "X-Plex-Token": connection.token },
-    responseType: "text"
-  });
-  return xmlParser.parse(response.data);
-};
-
 const fetchPlexContainer = async (endpoint, params = {}) => {
   const connection = getPlexConnection();
   if (!connection) {
     throw new Error("Plex is not connected");
   }
 
-  try {
-    const jsonResponse = await plexClient.get(`${connection.url}${endpoint}`, {
-      headers: { Accept: "application/json", "X-Plex-Token": connection.token },
-      params: { ...params, "X-Plex-Token": connection.token }
-    });
-    if (jsonResponse?.data?.MediaContainer) {
-      return jsonResponse.data.MediaContainer;
-    }
-  } catch {
-    // Fallback to XML parser below.
-  }
-
-  const xmlParsed = await fetchPlexXml(endpoint, params);
-  return xmlParsed?.MediaContainer || {};
+  const data = await getJson(`${connection.url}${endpoint}`, {
+    headers: { "X-Plex-Token": connection.token },
+    params: { ...params, "X-Plex-Token": connection.token },
+    timeoutMs: PLEX_TIMEOUT_MS
+  });
+  return data?.MediaContainer || {};
 };
 
 export const getPlexNowPlaying = async () => {
