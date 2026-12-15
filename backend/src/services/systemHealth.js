@@ -118,7 +118,7 @@ export const sampleSystemMetrics = async () => {
   const monitoredPaths = Object.values(monitoredFilesystemPaths).flat();
 
   const [cpuLoad, mem, fsSize, disksIo, fsStats, netStats, osInfo, configuredFsUsage, pathUsage] = await Promise.all([
-    si.currentLoad(),
+    si.cpuCurrentLoad(),
     si.mem(),
     si.fsSize(),
     si.disksIO(),

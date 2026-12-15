@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PNPM_VERSION="${PNPM_VERSION:-12.23.0}"
+PNPM_VERSION="${PNPM_VERSION:-12.29.0}"
 
 PNPM_MAJOR="${PNPM_VERSION%%.*}"
 
