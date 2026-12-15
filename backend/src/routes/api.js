@@ -23,6 +23,7 @@ import {
   networkHistory,
   speedHistory
 } from "../db/repositories.js";
+import { dailyUptime, netUsage, networkInsights } from "../db/networkInsights.js";
 
 // Express 5 forwards rejected promises from async handlers to the error
 // middleware, so handlers below don't need their own try/catch.
@@ -115,14 +116,24 @@ apiRouter.get("/network/current", async (_req, res) => {
 
 apiRouter.get("/network/history", (req, res) => {
   const hours = asHours(req.query.range);
-  const history = networkHistory({ hours, targets: config.pingTargets });
+  const targets = config.pingTargets;
+  const intervalMs = Math.max(10, config.checkIntervalSec) * 1000;
+  const history = networkHistory({ hours, targets });
+  const insights = networkInsights({ hours, targets, intervalMs });
   res.json({
     // Averaged buckets per target (at most HISTORY_MAX_POINTS each), not raw checks.
     network: history.points,
     bucketSec: history.bucketSec,
     speed: speedHistory({ hours }),
     uptimePct: history.uptimePct,
-    uptimeByTarget: history.uptimeByTarget
+    uptimeByTarget: history.uptimeByTarget,
+    // Latency stats and outages per target over the range, from raw checks.
+    stats: insights.stats,
+    incidents: insights.incidents,
+    // Always the last 30 local days, whatever the range.
+    dailyUptime: dailyUptime({ days: 30, targets }),
+    usage: netUsage({ hours }),
+    checkIntervalSec: intervalMs / 1000
   });
 });
 

@@ -79,7 +79,8 @@ export const pruneOldData = (now = Date.now()) => {
   return transaction(() => ({
     serviceChecks: Number(stmt("DELETE FROM service_checks WHERE ts < ?").run(cutoff).changes),
     networkChecks: Number(stmt("DELETE FROM network_checks WHERE ts < ?").run(cutoff).changes),
-    speedTests: Number(stmt("DELETE FROM speed_tests WHERE ts < ?").run(cutoff).changes)
+    speedTests: Number(stmt("DELETE FROM speed_tests WHERE ts < ?").run(cutoff).changes),
+    netUsage: Number(stmt("DELETE FROM net_usage WHERE minute_ts < ?").run(cutoff).changes)
   }));
 };
 

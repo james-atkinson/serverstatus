@@ -7,7 +7,9 @@ import { config } from "../config/env.js";
 // runs from the repo root) use the same file.
 const backendDir = path.resolve(import.meta.dirname, "../..");
 
-const SCHEMA_VERSION = 1;
+// v2 adds net_usage. Every statement is idempotent, so older databases are
+// upgraded by applying SCHEMA again.
+const SCHEMA_VERSION = 2;
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS service_checks (
@@ -42,6 +44,13 @@ const SCHEMA = `
     server_name   TEXT
   );
   CREATE INDEX IF NOT EXISTS speed_tests_ts ON speed_tests (ts);
+
+  -- Bytes through the primary network interface, summed per minute.
+  CREATE TABLE IF NOT EXISTS net_usage (
+    minute_ts INTEGER PRIMARY KEY,   -- epoch ms, start of the minute
+    rx_bytes  INTEGER NOT NULL,
+    tx_bytes  INTEGER NOT NULL
+  );
 
   -- Small JSON values, e.g. the Plex connection.
   CREATE TABLE IF NOT EXISTS kv (

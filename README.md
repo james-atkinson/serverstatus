@@ -14,9 +14,14 @@ Requires **Node.js 26+** (see `.nvmrc`) and **pnpm 12** (pinned via `packageMana
 - System health metrics (CPU, memory, disk, uptime)
 - Service status checks for media applications
 - Media summary aggregation
-- Scheduled network ping checks + uptime history
+- Scheduled network ping checks with uptime history, latency stats (avg, p95,
+  worst), daily uptime bars and an outage log
+- A local-vs-ISP diagnosis: include your router's IP in `PING_TARGETS` so the
+  dashboard can tell home-network problems from ISP ones
+- Bandwidth used through the server's network interface (per-minute history,
+  today and this month)
 - Scheduled speed tests with stored history
-- Dark mode default with light mode toggle
+- Dark, light or system theme
 
 ## Project Structure
 

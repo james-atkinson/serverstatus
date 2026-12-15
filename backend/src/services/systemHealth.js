@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import { promisify } from "node:util";
 import si from "systeminformation";
 import { config } from "../config/env.js";
+import { trafficDelta } from "../db/networkInsights.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -16,6 +17,7 @@ export const SYSTEM_SAMPLE_INTERVAL_MS = 15 * 1000;
 export const DIRECTORY_SIZE_INTERVAL_MS = 30 * 60 * 1000;
 
 let latestSample = null;
+let previousCounters = null;
 let osInfoPromise = null;
 const directorySizes = new Map(); // path -> { bytes, measuredAt }
 
@@ -100,7 +102,14 @@ export const sampleSystemMetrics = async () => {
     )
   ]);
 
-  latestSample = { cpuLoad, mem, fsSize, disksIo, fsStats, netStats, osInfo, configuredFsUsage, pathUsage };
+  // Cumulative byte counters of the primary interface; the change since the
+  // previous sample is recorded as traffic (null on the first sample).
+  const nic = pickPrimaryNic(netStats);
+  const counters = nic ? { iface: nic.iface, rxBytes: Number(nic.rx_bytes), txBytes: Number(nic.tx_bytes) } : null;
+  const traffic = trafficDelta(previousCounters, counters);
+  previousCounters = counters;
+
+  latestSample = { cpuLoad, mem, fsSize, disksIo, fsStats, netStats, osInfo, configuredFsUsage, pathUsage, traffic };
   return latestSample;
 };
 

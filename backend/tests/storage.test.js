@@ -19,6 +19,7 @@ import {
   setKv,
   speedHistory
 } from "../src/db/repositories.js";
+import { addNetUsage } from "../src/db/networkInsights.js";
 
 const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
@@ -132,8 +133,10 @@ test("pruneOldData deletes rows older than the retention window", () => {
   saveSpeedTest({ ts: old });
   saveSpeedTest({ ts: recent });
 
-  assert.deepEqual(pruneOldData(NOW), { serviceChecks: 1, networkChecks: 1, speedTests: 1 });
-  assert.deepEqual(pruneOldData(NOW), { serviceChecks: 0, networkChecks: 0, speedTests: 0 });
+  addNetUsage(NOW - (RETENTION_DAYS + 1) * DAY, { rxBytes: 1, txBytes: 1 });
+  addNetUsage(NOW - DAY, { rxBytes: 1, txBytes: 1 });
+  assert.deepEqual(pruneOldData(NOW), { serviceChecks: 1, networkChecks: 1, speedTests: 1, netUsage: 1 });
+  assert.deepEqual(pruneOldData(NOW), { serviceChecks: 0, networkChecks: 0, speedTests: 0, netUsage: 0 });
   assert.equal(latestServiceChecks()[0].checkedAt, recent);
 });
 

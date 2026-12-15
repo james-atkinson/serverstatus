@@ -5,7 +5,7 @@
     <main class="grid">
       <SystemTiles class="span-full" :system="system" />
       <ServicesCard class="span-services" :services="services" :configured="configured" />
-      <NetworkCard class="span-network" :current="networkCurrent" />
+      <NetworkCard class="span-network" :current="networkCurrent" :iface="system.data?.network?.iface || ''" />
       <StorageCard class="span-storage" :system="system" />
       <PlexCard class="span-full" />
       <MediaCard class="span-full" :media="media" />
