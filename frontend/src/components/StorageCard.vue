@@ -31,26 +31,39 @@
         </template>
 
         <ul v-if="fs.paths.length" class="paths" :aria-label="`Monitored folders on ${fs.mount || fs.fs}`">
-          <li v-for="entry in fs.paths" :key="entry.id || entry.path" class="path">
-            <span class="path-name" :title="entry.path">{{ entry.path }}</span>
-            <span class="path-size">{{ entry.size }}</span>
-            <ProgressBar class="path-bar" :value="entry.pct" :label="`${entry.path}, share of disk`" tone="info" />
+          <li v-for="entry in fs.paths" :key="entry.id || entry.path">
+            <button
+              type="button"
+              class="path"
+              :aria-label="`${entry.path}, ${entry.size}. Show folder sizes`"
+              @click="openPath = entry.path"
+            >
+              <span class="path-name" :title="entry.path">{{ entry.path }}</span>
+              <span class="path-size">{{ entry.size }}<Icon name="chevron" :size="12" class="chevron" /></span>
+              <ProgressBar class="path-bar" :value="entry.pct" :label="`${entry.path}, share of disk`" tone="info" />
+            </button>
           </li>
         </ul>
       </li>
     </ul>
+    <FolderBreakdown :path="openPath" @close="openPath = null" />
   </Card>
 </template>
 
 <script setup>
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useNow } from "../composables/useNow.js";
 import { formatBytes, formatPercent, formatTimeAgo } from "../utils/format.js";
 import Card from "./ui/Card.vue";
 import ProgressBar from "./ui/ProgressBar.vue";
+import Icon from "./ui/Icon.vue";
+import FolderBreakdown from "./FolderBreakdown.vue";
 
 const props = defineProps({ system: { type: Object, required: true } });
 const now = useNow();
+
+// The monitored path whose subfolders are shown in the modal.
+const openPath = ref(null);
 
 const filesystems = computed(() =>
   (props.system.data?.filesystems || []).map((fs) => ({
@@ -136,11 +149,35 @@ const meta = computed(() => {
   border-top: 1px solid var(--border);
 }
 
+.paths {
+  gap: 2px;
+}
+
 .path {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 4px var(--space-3);
+  margin: 0 calc(-1 * var(--space-2));
+  width: calc(100% + 2 * var(--space-2));
+  padding: 6px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
   font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition);
+}
+
+.path:hover {
+  background: var(--surface-2);
+}
+
+.chevron {
+  margin-left: 4px;
+  color: var(--muted);
 }
 
 .path-name {

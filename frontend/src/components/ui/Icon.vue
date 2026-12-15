@@ -31,6 +31,8 @@
       <path d="M12 3.5l9.5 16.5h-19z" />
       <path d="M12 10v4M12 17h.01" />
     </template>
+    <path v-else-if="name === 'close'" d="M6 6l12 12M18 6L6 18" />
+    <path v-else-if="name === 'chevron'" d="M9 6l6 6-6 6" />
     <template v-else-if="name === 'external'">
       <path d="M14 4h6v6M20 4l-9 9" />
       <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />

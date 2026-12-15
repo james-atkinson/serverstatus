@@ -2,7 +2,7 @@ import { Router } from "express";
 import { getBuffer } from "../lib/http.js";
 import { rateLimit } from "../lib/rateLimit.js";
 import { ARR_ART_PATHS, PLEX_ART_PATHS, allowedArtPath } from "../security/artPaths.js";
-import { getSystemHealth } from "../services/systemHealth.js";
+import { getFolderBreakdown, getSystemHealth } from "../services/systemHealth.js";
 import { getConfiguredServices } from "../services/mediaServices.js";
 import { getMediaSummary } from "../services/mediaSummary.js";
 import { config, services } from "../config/env.js";
@@ -83,6 +83,22 @@ export const apiRouter = Router();
 
 apiRouter.get("/health/system", async (_req, res) => {
   res.json(await getSystemHealth());
+});
+
+// Subfolder sizes for one monitored path, from the last scheduled measurement.
+// Only configured paths are served; anything else is a 404.
+apiRouter.get("/health/storage/folders", (req, res) => {
+  const target = typeof req.query.path === "string" ? req.query.path : "";
+  if (!target) {
+    res.status(400).json({ error: "path is required" });
+    return;
+  }
+  const breakdown = getFolderBreakdown(target);
+  if (!breakdown) {
+    res.status(404).json({ error: "Not a monitored path" });
+    return;
+  }
+  res.json(breakdown);
 });
 
 apiRouter.get("/health/services", async (_req, res) => {

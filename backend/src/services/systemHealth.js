@@ -1,6 +1,7 @@
 import os from "node:os";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
+import path from "node:path";
 import { promisify } from "node:util";
 import si from "systeminformation";
 import { config } from "../config/env.js";
@@ -27,15 +28,45 @@ const pickPrimaryNic = (stats) => {
   return nonLoopback[0] || stats[0] || null;
 };
 
-const getDirectorySizeBytes = async (targetPath) => {
-  try {
-    const { stdout } = await execFileAsync("du", ["-sk", "--", targetPath]);
-    const sizeInKiB = Number.parseInt((stdout || "").trim().split(/\s+/)[0], 10);
-    if (!Number.isFinite(sizeInKiB) || sizeInKiB < 0) return null;
-    return sizeInKiB * 1024;
-  } catch {
-    return null;
+/**
+ * Parses `du -k -d 1 <target>` output into the target's total and its
+ * immediate subfolders (largest first). `filesBytes` is what's left over:
+ * files directly inside the target. Returns null when du gave no total line
+ * (the target is missing or unreadable).
+ */
+export const parseDuOutput = (stdout, targetPath) => {
+  const target = path.resolve(targetPath);
+  let totalBytes = null;
+  const folders = [];
+  for (const line of String(stdout || "").split("\n")) {
+    const tab = line.indexOf("\t");
+    if (tab < 1) continue;
+    const kib = Number(line.slice(0, tab));
+    if (!Number.isInteger(kib) || kib < 0) continue;
+    const entryPath = line.slice(tab + 1);
+    if (path.resolve(entryPath) === target) totalBytes = kib * 1024;
+    else folders.push({ name: path.basename(entryPath), bytes: kib * 1024 });
   }
+  if (totalBytes === null) return null;
+  folders.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
+  const inFolders = folders.reduce((sum, folder) => sum + folder.bytes, 0);
+  return { totalBytes, filesBytes: Math.max(0, totalBytes - inFolders), folders };
+};
+
+// One level deep costs the same as `du -s` (du walks the whole tree either
+// way) but also gives each subfolder's size for the folder breakdown.
+const measureDirectory = async (targetPath) => {
+  let stdout;
+  let incomplete = false;
+  try {
+    ({ stdout } = await execFileAsync("du", ["-k", "-d", "1", "--", targetPath], { maxBuffer: 16 * 1024 * 1024 }));
+  } catch (error) {
+    // du exits non-zero when some entries are unreadable, but still reports the rest.
+    stdout = error.stdout;
+    incomplete = true;
+  }
+  const parsed = parseDuOutput(stdout, targetPath);
+  return parsed ? { ...parsed, incomplete } : null;
 };
 
 const getFilesystemUsageByName = async (filesystemName) => {
@@ -114,10 +145,38 @@ export const sampleSystemMetrics = async () => {
 };
 
 /** Measures monitored directory sizes one at a time. Called every DIRECTORY_SIZE_INTERVAL_MS. */
-export const refreshDirectorySizes = async () => {
-  for (const target of Object.values(config.monitoredFilesystemPaths || {}).flat()) {
-    directorySizes.set(target, { bytes: await getDirectorySizeBytes(target), measuredAt: new Date().toISOString() });
+export const refreshDirectorySizes = async (targets = monitoredPaths()) => {
+  for (const target of targets) {
+    const measured = await measureDirectory(target);
+    directorySizes.set(target, {
+      bytes: measured?.totalBytes ?? null,
+      measuredAt: new Date().toISOString(),
+      breakdown: measured
+    });
   }
+};
+
+const monitoredPaths = () => Object.values(config.monitoredFilesystemPaths || {}).flat();
+
+/**
+ * The latest subfolder breakdown for a monitored path, from the scheduled
+ * measurement (requests never run du). Returns null for any path that isn't
+ * configured, so this can't be used to browse the filesystem.
+ */
+export const getFolderBreakdown = (targetPath, configured = monitoredPaths()) => {
+  if (!configured.includes(targetPath)) return null;
+  const measured = directorySizes.get(targetPath);
+  return {
+    path: targetPath,
+    measuredAt: measured?.measuredAt ?? null,
+    // Not measured yet (the job runs at startup, then every 30 min).
+    measuring: !measured,
+    found: Boolean(measured?.breakdown),
+    totalBytes: measured?.breakdown?.totalBytes ?? null,
+    filesBytes: measured?.breakdown?.filesBytes ?? 0,
+    incomplete: measured?.breakdown?.incomplete ?? false,
+    folders: measured?.breakdown?.folders ?? []
+  };
 };
 
 const buildFilesystems = (sample) => {
