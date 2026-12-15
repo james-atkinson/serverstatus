@@ -99,6 +99,23 @@ button {
   color: var(--muted);
 }
 
+/* A spinning icon on a busy button. */
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+
 .muted {
   color: var(--muted);
 }

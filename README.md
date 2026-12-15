@@ -13,7 +13,8 @@ Requires **Node.js 26+** (see `.nvmrc`) and **pnpm 12** (pinned via `packageMana
 
 - System health metrics (CPU, memory, disk, uptime)
 - Storage per filesystem and monitored folder. Click a folder to see its
-  subfolders' sizes, largest first (refreshed every 30 minutes).
+  subfolders' sizes, largest first. Sizes are re-measured when you open a
+  folder and on Refresh, as well as every 30 minutes in the background.
 - Service status checks for media applications
 - Media summary aggregation
 - Scheduled network ping checks with uptime history, latency stats (avg, p95,

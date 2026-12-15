@@ -1,16 +1,23 @@
 <template>
   <Modal :open="Boolean(path)" :title="path || ''" :subtitle="subtitle" @close="emit('close')">
-    <p v-if="error" class="state error" role="alert">Couldn't load folder sizes: {{ error }}</p>
+    <template #actions>
+      <button type="button" class="btn" :aria-busy="updating" :disabled="loading || updating" @click="refresh">
+        <Icon name="refresh" :size="14" :class="{ spin: updating }" />
+        {{ updating ? "Measuring…" : "Refresh" }}
+      </button>
+    </template>
+
+    <p v-if="error && !data" class="state error" role="alert">Couldn't load folder sizes: {{ error }}</p>
     <Skeleton v-else-if="loading" :lines="6" />
     <p v-else-if="data?.measuring" class="state muted">
-      Still measuring. Folder sizes are refreshed every 30 minutes, and the first run can take a few minutes on a
-      large library.
+      Measuring this folder for the first time. This can take a few minutes on a large library.
     </p>
     <p v-else-if="data && !data.found" class="state muted">
       Couldn't read this folder. Check that it exists and that the service can read it.
     </p>
 
     <template v-else-if="data">
+      <p v-if="error" class="note" role="alert">Couldn't refresh: {{ error }}</p>
       <p v-if="data.incomplete" class="note" role="status">
         Some folders couldn't be read, so these sizes may be lower than the real ones.
       </p>
@@ -49,10 +56,15 @@
 
 <script setup>
 import { computed, ref, useId, watch } from "vue";
+import { useNow } from "../composables/useNow.js";
 import { fetchJson } from "../composables/useResource.js";
 import { formatBytes, formatTimeAgo } from "../utils/format.js";
+import Icon from "./ui/Icon.vue";
 import Modal from "./ui/Modal.vue";
 import Skeleton from "./ui/Skeleton.vue";
+
+// Cached sizes older than this are re-measured as soon as the modal opens.
+const STALE_MS = 60 * 1000;
 
 const props = defineProps({
   // The monitored path to show, or null when closed.
@@ -62,10 +74,36 @@ const emit = defineEmits(["close"]);
 
 const data = ref(null);
 const loading = ref(false);
+const updating = ref(false);
 const error = ref("");
 const filter = ref("");
 const filterId = useId();
+const now = useNow();
 let controller = null;
+
+const describe = (cause) => {
+  if (cause.name === "TypeError") return "can't reach the server";
+  if (cause.status === 429) return "refreshed too often, try again in a few minutes";
+  return cause.message;
+};
+
+const url = (target, suffix = "") => `/api/health/storage/folders${suffix}?path=${encodeURIComponent(target)}`;
+
+// Re-measures the path on the server; the cached figures stay on screen meanwhile.
+const refresh = async () => {
+  const target = props.path;
+  if (!target || !controller) return;
+  const { signal } = controller;
+  updating.value = true;
+  error.value = "";
+  try {
+    data.value = await fetchJson(url(target, "/refresh"), { method: "POST", signal });
+  } catch (cause) {
+    if (cause.name !== "AbortError") error.value = describe(cause);
+  } finally {
+    if (!signal.aborted) updating.value = false;
+  }
+};
 
 watch(
   () => props.path,
@@ -74,18 +112,20 @@ watch(
     data.value = null;
     error.value = "";
     filter.value = "";
+    updating.value = false;
     if (!target) return;
     controller = new AbortController();
+    const { signal } = controller;
     loading.value = true;
     try {
-      data.value = await fetchJson(`/api/health/storage/folders?path=${encodeURIComponent(target)}`, {
-        signal: controller.signal
-      });
+      data.value = await fetchJson(url(target), { signal });
     } catch (cause) {
-      if (cause.name !== "AbortError") error.value = cause.name === "TypeError" ? "can't reach the server" : cause.message;
+      if (cause.name !== "AbortError") error.value = describe(cause);
     } finally {
-      loading.value = false;
+      if (!signal.aborted) loading.value = false;
     }
+    const measuredAt = Date.parse(data.value?.measuredAt ?? "");
+    if (!signal.aborted && data.value && !(Date.now() - measuredAt < STALE_MS)) refresh();
   },
   { immediate: true }
 );
@@ -94,7 +134,7 @@ const subtitle = computed(() => {
   const d = data.value;
   if (!d?.found) return "";
   const parts = [`${formatBytes(d.totalBytes)} in ${d.folders.length.toLocaleString()} folders`];
-  if (d.measuredAt) parts.push(`measured ${formatTimeAgo(d.measuredAt)}`);
+  if (d.measuredAt) parts.push(`measured ${formatTimeAgo(d.measuredAt, now.value)}`);
   return parts.join(" · ");
 });
 

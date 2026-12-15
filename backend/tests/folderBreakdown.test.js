@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { getFolderBreakdown, parseDuOutput, refreshDirectorySizes } from "../src/services/systemHealth.js";
+import {
+  REMEASURE_MIN_AGE_MS,
+  getFolderBreakdown,
+  parseDuOutput,
+  refreshDirectorySizes,
+  remeasureFolder
+} from "../src/services/systemHealth.js";
 
 test("parseDuOutput splits the total from subfolders, largest first", () => {
   const stdout = [
@@ -41,6 +47,7 @@ test("getFolderBreakdown only answers for configured paths", () => {
     path: "/media/TV Shows",
     measuredAt: null,
     measuring: true,
+    updating: false,
     found: false,
     totalBytes: null,
     filesBytes: 0,
@@ -75,5 +82,28 @@ test("a measured folder reports its subfolders largest first; a missing one repo
   const gone = getFolderBreakdown(missing, [dir, missing]);
   assert.equal(gone.found, false);
   assert.equal(gone.measuring, false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("remeasureFolder picks up added and deleted folders, and reuses a result under 5 s old", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "serverstatus-du-"));
+  const configured = [dir];
+  const names = async () => (await remeasureFolder(dir, configured, Date.now() + REMEASURE_MIN_AGE_MS)).folders.map((f) => f.name);
+  fs.mkdirSync(path.join(dir, "Keep"));
+  fs.writeFileSync(path.join(dir, "Keep", "a.bin"), Buffer.alloc(64 * 1024, 1));
+
+  assert.deepEqual(await names(), ["Keep"]);
+
+  fs.mkdirSync(path.join(dir, "New Show"));
+  fs.writeFileSync(path.join(dir, "New Show", "e01.mkv"), Buffer.alloc(256 * 1024, 1));
+  assert.deepEqual(await names(), ["New Show", "Keep"]);
+
+  // Within 5 s of the last measurement the stored result comes back unchanged.
+  fs.rmSync(path.join(dir, "New Show"), { recursive: true });
+  const recent = await remeasureFolder(dir, configured);
+  assert.deepEqual(recent.folders.map((f) => f.name), ["New Show", "Keep"]);
+  assert.deepEqual(await names(), ["Keep"]);
+
+  assert.equal(await remeasureFolder("/etc", configured), null);
   fs.rmSync(dir, { recursive: true, force: true });
 });

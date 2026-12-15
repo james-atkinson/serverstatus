@@ -2,7 +2,7 @@ import { Router } from "express";
 import { getBuffer } from "../lib/http.js";
 import { rateLimit } from "../lib/rateLimit.js";
 import { ARR_ART_PATHS, PLEX_ART_PATHS, allowedArtPath } from "../security/artPaths.js";
-import { getFolderBreakdown, getSystemHealth } from "../services/systemHealth.js";
+import { getFolderBreakdown, getSystemHealth, remeasureFolder } from "../services/systemHealth.js";
 import { getConfiguredServices } from "../services/mediaServices.js";
 import { getMediaSummary } from "../services/mediaSummary.js";
 import { config, services } from "../config/env.js";
@@ -100,6 +100,27 @@ apiRouter.get("/health/storage/folders", (req, res) => {
   }
   res.json(breakdown);
 });
+
+// Re-measures one monitored path now and returns the fresh breakdown. du
+// reads the whole tree, so concurrent calls share one run, a result under
+// 5 s old is reused, and the route is rate limited.
+apiRouter.post(
+  "/health/storage/folders/refresh",
+  rateLimit({ limit: 60, windowMs: 10 * 60 * 1000 }),
+  async (req, res) => {
+    const target = typeof req.query.path === "string" ? req.query.path : "";
+    if (!target) {
+      res.status(400).json({ error: "path is required" });
+      return;
+    }
+    const breakdown = await remeasureFolder(target);
+    if (!breakdown) {
+      res.status(404).json({ error: "Not a monitored path" });
+      return;
+    }
+    res.json(breakdown);
+  }
+);
 
 apiRouter.get("/health/services", async (_req, res) => {
   const [checks, configured] = await Promise.all([latestServiceChecks(), Promise.resolve(getConfiguredServices())]);

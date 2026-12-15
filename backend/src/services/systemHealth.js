@@ -145,15 +145,47 @@ export const sampleSystemMetrics = async () => {
 };
 
 /** Measures monitored directory sizes one at a time. Called every DIRECTORY_SIZE_INTERVAL_MS. */
+// One du run per path at a time: the scheduled job and on-demand refreshes
+// share an in-flight measurement instead of walking the same tree twice.
+const inFlight = new Map();
+
+const measureAndStore = (target) => {
+  if (!inFlight.has(target)) {
+    const run = (async () => {
+      try {
+        const measured = await measureDirectory(target);
+        directorySizes.set(target, {
+          bytes: measured?.totalBytes ?? null,
+          measuredAt: new Date().toISOString(),
+          breakdown: measured
+        });
+      } finally {
+        inFlight.delete(target);
+      }
+    })();
+    inFlight.set(target, run);
+  }
+  return inFlight.get(target);
+};
+
 export const refreshDirectorySizes = async (targets = monitoredPaths()) => {
   for (const target of targets) {
-    const measured = await measureDirectory(target);
-    directorySizes.set(target, {
-      bytes: measured?.totalBytes ?? null,
-      measuredAt: new Date().toISOString(),
-      breakdown: measured
-    });
+    await measureAndStore(target);
   }
+};
+
+/** A measurement this recent is returned as-is rather than running du again. */
+export const REMEASURE_MIN_AGE_MS = 5 * 1000;
+
+/**
+ * Measures one monitored path now (or joins a measurement already running)
+ * and returns its fresh breakdown. Returns null for unconfigured paths.
+ */
+export const remeasureFolder = async (targetPath, configured = monitoredPaths(), now = Date.now()) => {
+  if (!configured.includes(targetPath)) return null;
+  const measuredAt = Date.parse(directorySizes.get(targetPath)?.measuredAt ?? "");
+  if (!(now - measuredAt < REMEASURE_MIN_AGE_MS)) await measureAndStore(targetPath);
+  return getFolderBreakdown(targetPath, configured);
 };
 
 const monitoredPaths = () => Object.values(config.monitoredFilesystemPaths || {}).flat();
@@ -171,6 +203,8 @@ export const getFolderBreakdown = (targetPath, configured = monitoredPaths()) =>
     measuredAt: measured?.measuredAt ?? null,
     // Not measured yet (the job runs at startup, then every 30 min).
     measuring: !measured,
+    // A measurement is running now; its result replaces this one when done.
+    updating: inFlight.has(targetPath),
     found: Boolean(measured?.breakdown),
     totalBytes: measured?.breakdown?.totalBytes ?? null,
     filesBytes: measured?.breakdown?.filesBytes ?? 0,

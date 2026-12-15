@@ -8,9 +8,12 @@
           <h2 :id="titleId" class="modal-title">{{ title }}</h2>
           <p v-if="subtitle" class="muted modal-subtitle">{{ subtitle }}</p>
         </div>
-        <button type="button" class="btn close" aria-label="Close" @click="dialog.close()">
-          <Icon name="close" />
-        </button>
+        <div class="modal-actions">
+          <slot name="actions" />
+          <button type="button" class="btn close" aria-label="Close" @click="dialog.close()">
+            <Icon name="close" />
+          </button>
+        </div>
       </header>
       <div class="modal-content">
         <slot />
@@ -96,6 +99,12 @@ const onClick = (event) => {
 .modal-subtitle {
   margin-top: 2px;
   font-size: var(--text-xs);
+}
+
+.modal-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-2);
 }
 
 .close {
