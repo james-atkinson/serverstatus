@@ -102,7 +102,12 @@ const readRange = () => {
   }
 };
 const range = ref(readRange());
-const rangeInfo = computed(() => RANGES.find((r) => r.value === range.value));
+// The range the loaded data covers. Right after a switch the previous range's
+// data is still showing, and drawing it in the new range's window would spill
+// it outside the charts, so charts and labels follow this until the new data lands.
+const rangeInfo = computed(
+  () => RANGES.find((r) => r.value === (history.data?.range || range.value)) ?? RANGES[0]
+);
 
 const history = reactive(useResource(() => `/api/network/history?range=${range.value}`, { intervalMs: 5 * 60_000 }));
 watch(range, (value) => {

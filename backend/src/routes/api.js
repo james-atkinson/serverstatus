@@ -28,11 +28,9 @@ import { dailyUptime, netUsage, networkInsights } from "../db/networkInsights.js
 // Express 5 forwards rejected promises from async handlers to the error
 // middleware, so handlers below don't need their own try/catch.
 
-const asHours = (range) => {
-  if (range === "7d") return 24 * 7;
-  if (range === "30d") return 24 * 30;
-  return 24;
-};
+const RANGE_HOURS = { "24h": 24, "7d": 24 * 7, "30d": 24 * 30 };
+// Unknown ranges fall back to 24h.
+const asRange = (range) => (Object.hasOwn(RANGE_HOURS, range) ? range : "24h");
 
 // Artwork paths from Sonarr/Radarr/Plex are versioned (cache-busting query or
 // timestamp), so browsers can keep them for a day.
@@ -152,12 +150,15 @@ apiRouter.get("/network/current", async (_req, res) => {
 });
 
 apiRouter.get("/network/history", (req, res) => {
-  const hours = asHours(req.query.range);
+  const range = asRange(req.query.range);
+  const hours = RANGE_HOURS[range];
   const targets = config.pingTargets;
   const intervalMs = Math.max(10, config.checkIntervalSec) * 1000;
   const history = networkHistory({ hours, targets });
   const insights = networkInsights({ hours, targets, intervalMs });
   res.json({
+    // The range this answers for, so the page can tell stale data from a newer selection.
+    range,
     // Averaged buckets per target (at most HISTORY_MAX_POINTS each), not raw checks.
     network: history.points,
     bucketSec: history.bucketSec,
