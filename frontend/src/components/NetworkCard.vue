@@ -39,7 +39,6 @@
         <BandwidthPanel
           :usage="history.data?.usage || null"
           :iface="iface"
-          :window="chartWindow"
           :range="rangeInfo"
           :loading="history.loading"
         />

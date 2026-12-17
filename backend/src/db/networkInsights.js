@@ -6,9 +6,6 @@ import { getDb } from "./sqlite.js";
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 
-/** Most points a traffic history query returns. */
-export const USAGE_MAX_POINTS = 200;
-
 // ---- pure helpers -------------------------------------------------------------
 
 /** Nearest-rank percentile of an ascending array (p in 0..1). */
@@ -189,32 +186,55 @@ export const addNetUsage = (ts, { rxBytes, txBytes }) => {
 };
 
 /**
- * Interface traffic over the last `hours`: average rates per bucket (at most
- * USAGE_MAX_POINTS) and totals for today, this calendar month and the range.
- * Rates divide by the minutes actually recorded, so time the server was off
- * doesn't drag the average down.
+ * Bytes moved per period, oldest first: per local calendar day for ranges over
+ * a day (one entry per day, today included), otherwise per hour for the last
+ * 24 hours. Periods with nothing recorded have `minutes: 0` and zero bytes.
+ */
+const usagePeriods = (db, hours, now) => {
+  if (hours > 24) {
+    const first = startOfLocalDay(now);
+    first.setDate(first.getDate() - (Math.round(hours / 24) - 1));
+    const rows = db
+      .prepare(
+        `SELECT date(minute_ts / 1000, 'unixepoch', 'localtime') AS day,
+                SUM(rx_bytes) AS rx, SUM(tx_bytes) AS tx, COUNT(*) AS minutes
+         FROM net_usage WHERE minute_ts >= ? GROUP BY day`
+      )
+      .all(first.getTime());
+    const byDay = new Map(rows.map((row) => [row.day, row]));
+    const periods = [];
+    for (const date = first; date.getTime() <= now; date.setDate(date.getDate() + 1)) {
+      const day = localDateKey(date);
+      const row = byDay.get(day);
+      periods.push({ day, start: toIso(date.getTime()), rxBytes: row?.rx ?? 0, txBytes: row?.tx ?? 0, minutes: row?.minutes ?? 0 });
+    }
+    return { unit: "day", periods };
+  }
+
+  const firstHour = Math.floor(now / HOUR_MS) * HOUR_MS - 23 * HOUR_MS;
+  const rows = db
+    .prepare(
+      `SELECT CAST(minute_ts / ${HOUR_MS} AS INTEGER) * ${HOUR_MS} AS hour_ts,
+              SUM(rx_bytes) AS rx, SUM(tx_bytes) AS tx, COUNT(*) AS minutes
+       FROM net_usage WHERE minute_ts >= ? GROUP BY hour_ts`
+    )
+    .all(firstHour);
+  const byHour = new Map(rows.map((row) => [row.hour_ts, row]));
+  const periods = Array.from({ length: 24 }, (_, i) => {
+    const hourTs = firstHour + i * HOUR_MS;
+    const row = byHour.get(hourTs);
+    return { start: toIso(hourTs), rxBytes: row?.rx ?? 0, txBytes: row?.tx ?? 0, minutes: row?.minutes ?? 0 };
+  });
+  return { unit: "hour", periods };
+};
+
+/**
+ * Interface traffic: bytes used per day (or per hour for a 24 h range), and
+ * totals for today, this calendar month and the charted periods.
  */
 export const netUsage = ({ hours = 24, now = Date.now() } = {}) => {
   const db = getDb();
-  const rangeMs = hours * HOUR_MS;
-  const from = now - rangeMs;
-  // Buckets are aligned to the epoch, not the range start, so the range can
-  // touch one more bucket than it spans.
-  const bucketMs = Math.max(MINUTE_MS, Math.ceil(rangeMs / (USAGE_MAX_POINTS - 1) / MINUTE_MS) * MINUTE_MS);
-
-  const points = db
-    .prepare(
-      `SELECT CAST(minute_ts / $bucket AS INTEGER) * $bucket AS bucket_ts,
-              SUM(rx_bytes) AS rx, SUM(tx_bytes) AS tx, COUNT(*) AS minutes
-       FROM net_usage WHERE minute_ts >= $from
-       GROUP BY bucket_ts ORDER BY bucket_ts`
-    )
-    .all({ bucket: bucketMs, from })
-    .map((row) => ({
-      ts: toIso(row.bucket_ts),
-      rxBytesSec: Math.round(row.rx / (row.minutes * 60)),
-      txBytesSec: Math.round(row.tx / (row.minutes * 60))
-    }));
+  const { unit, periods } = usagePeriods(db, hours, now);
 
   const total = db.prepare(
     "SELECT COALESCE(SUM(rx_bytes), 0) AS rx, COALESCE(SUM(tx_bytes), 0) AS tx FROM net_usage WHERE minute_ts >= ?"
@@ -227,10 +247,13 @@ export const netUsage = ({ hours = 24, now = Date.now() } = {}) => {
   };
 
   return {
-    points,
-    bucketSec: bucketMs / 1000,
+    unit,
+    periods,
     today: totals(startOfLocalDay(now).getTime()),
     month: totals(monthStart.getTime()),
-    range: totals(from)
+    range: {
+      rxBytes: periods.reduce((sum, p) => sum + p.rxBytes, 0),
+      txBytes: periods.reduce((sum, p) => sum + p.txBytes, 0)
+    }
   };
 };

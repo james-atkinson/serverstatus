@@ -134,24 +134,40 @@ test("dailyUptime returns one entry per local day, null where there's no data", 
   assert.equal(days[0].uptimePct, null);
 });
 
-test("addNetUsage sums samples within a minute and netUsage reports rates and totals", () => {
+test("netUsage reports bytes per hour over 24 h, and today and month totals", () => {
   const minuteStart = Math.floor(NOW / MIN) * MIN;
   addNetUsage(minuteStart + 1000, { rxBytes: 3000, txBytes: 600 });
   addNetUsage(minuteStart + 16000, { rxBytes: 3000, txBytes: 600 });
+  addNetUsage(minuteStart - 3 * HOUR, { rxBytes: 500, txBytes: 50 });
   addNetUsage(minuteStart - 2 * DAY, { rxBytes: 1_000_000, txBytes: 0 });
 
-  const usage = netUsage({ hours: 1, now: NOW + MIN });
-  assert.equal(usage.bucketSec, 60);
-  assert.deepEqual(usage.points, [{ ts: new Date(minuteStart).toISOString(), rxBytesSec: 100, txBytesSec: 20 }]);
-  assert.deepEqual(usage.range, { rxBytes: 6000, txBytes: 1200 });
-  assert.deepEqual(usage.today, { rxBytes: 6000, txBytes: 1200 });
+  const usage = netUsage({ hours: 24, now: NOW + MIN });
+  assert.equal(usage.unit, "hour");
+  assert.equal(usage.periods.length, 24);
+  assert.deepEqual(usage.periods.at(-1), {
+    start: new Date(Math.floor(NOW / HOUR) * HOUR).toISOString(),
+    rxBytes: 6000,
+    txBytes: 1200,
+    minutes: 1
+  });
+  assert.deepEqual(usage.periods.at(-4), { ...usage.periods.at(-4), rxBytes: 500, txBytes: 50 });
+  assert.equal(usage.periods.at(-2).minutes, 0, "hours with nothing recorded are still listed");
+  assert.deepEqual(usage.range, { rxBytes: 6500, txBytes: 1250 });
   // Two days ago is in this month (June 13) as well.
-  assert.deepEqual(usage.month, { rxBytes: 1_006_000, txBytes: 1200 });
+  assert.deepEqual(usage.month, { rxBytes: 1_006_500, txBytes: 1250 });
 });
 
-test("netUsage never returns more than 200 points", () => {
-  for (let i = 0; i < 30 * 24 * 6; i += 1) addNetUsage(NOW - i * 10 * MIN, { rxBytes: 1, txBytes: 1 });
-  assert.ok(netUsage({ hours: 30 * 24, now: NOW }).points.length <= 200);
+test("netUsage reports bytes per local day for longer ranges, oldest first", () => {
+  for (let i = 0; i < 40 * 24 * 6; i += 1) addNetUsage(NOW - i * 10 * MIN, { rxBytes: 1000, txBytes: 100 });
+  const usage = netUsage({ hours: 7 * 24, now: NOW });
+  assert.equal(usage.unit, "day");
+  assert.equal(usage.periods.length, 7);
+  assert.equal(usage.periods.at(-1).day, localDateKey(new Date(NOW)));
+  // A whole day in the middle has 144 ten-minute samples.
+  assert.equal(usage.periods[3].rxBytes, 144 * 1000);
+  assert.equal(usage.periods[3].txBytes, 144 * 100);
+  assert.equal(usage.range.rxBytes, usage.periods.reduce((sum, p) => sum + p.rxBytes, 0));
+  assert.equal(netUsage({ hours: 30 * 24, now: NOW }).periods.length, 30);
 });
 
 test("opening a v1 database adds the traffic table", () => {

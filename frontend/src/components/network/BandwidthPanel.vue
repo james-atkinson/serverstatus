@@ -7,16 +7,13 @@
 
     <StatGroup :stats="stats" :min-width="76" :phone-columns="3" />
 
-    <Sparkline
-      v-if="series[0].points.length"
+    <UsageBars
+      v-if="hasData"
       class="chart"
-      :series="series"
-      :from="window.from"
-      :to="window.to"
-      :format="formatRate"
-      :start-label="range.ago"
+      :periods="periods"
+      :unit="unit"
+      :start-label="startLabel"
       :summary="summary"
-      :height="64"
     />
     <p v-else class="muted empty">
       {{ loading ? "Loading…" : "Collecting traffic. The chart fills in as the server records it." }}
@@ -26,14 +23,14 @@
 
 <script setup>
 import { computed } from "vue";
-import { formatBytes, formatRate } from "../../utils/format.js";
-import Sparkline from "../ui/Sparkline.vue";
+import { formatBytes } from "../../utils/format.js";
+import { busiestPeriod, shortPeriodLabel } from "../../utils/usage.js";
 import StatGroup from "../ui/StatGroup.vue";
+import UsageBars from "../ui/UsageBars.vue";
 
 const props = defineProps({
   usage: { type: Object, default: null }, // /api/network/history `usage`
   iface: { type: String, default: "" },
-  window: { type: Object, required: true },
   range: { type: Object, required: true },
   loading: { type: Boolean, default: false }
 });
@@ -51,33 +48,40 @@ const total = (label, totals) => {
   return { label, value: down.value, unit: `${down.unit} ↓`, detail: `${formatBytes(totals.txBytes)} ↑` };
 };
 
-const points = computed(() => props.usage?.points || []);
+const periods = computed(() => props.usage?.periods || []);
+const unit = computed(() => props.usage?.unit || "day");
+const hasData = computed(() => periods.value.some((p) => p.minutes > 0));
+const busiest = computed(() => busiestPeriod(periods.value));
 
 const stats = computed(() => {
-  const peak = points.value.reduce((max, p) => Math.max(max, p.rxBytesSec), 0);
-  const peakRate = split(peak);
+  const top = busiest.value;
+  const topTotal = top ? split(top.rxBytes + top.txBytes) : null;
   return [
     total("Today", props.usage?.today),
     total("This month", props.usage?.month),
     {
-      label: "Peak",
-      value: points.value.length ? peakRate.value : "–",
-      unit: `${peakRate.unit}/s`,
-      detail: points.value.length ? `↓, ${props.range.long}` : "",
-      title: "Highest average download rate in a single chart point"
+      label: unit.value === "day" ? "Busiest day" : "Busiest hour",
+      value: topTotal ? topTotal.value : "–",
+      unit: topTotal?.unit || "",
+      detail: top ? shortPeriodLabel(top, unit.value) : "",
+      title: `Most traffic, download plus upload, in one ${unit.value} over ${props.range.long}`
     }
   ];
 });
 
-const series = computed(() => [
-  { label: "Download", tone: "accent", points: points.value.map((p) => ({ t: new Date(p.ts).getTime(), v: p.rxBytesSec })) },
-  { label: "Upload", tone: "info", points: points.value.map((p) => ({ t: new Date(p.ts).getTime(), v: p.txBytesSec })) }
-]);
+const startLabel = computed(() =>
+  unit.value === "day" && periods.value.length ? shortPeriodLabel(periods.value[0], "day") : props.range.ago
+);
 
 const summary = computed(() => {
   const range = props.usage?.range;
-  if (!range) return `Bandwidth over ${props.range.long}`;
-  return `Bandwidth over ${props.range.long}: ${formatBytes(range.rxBytes)} downloaded and ${formatBytes(range.txBytes)} uploaded`;
+  const per = unit.value === "day" ? "per day" : "per hour";
+  if (!range) return `Bandwidth used ${per} over ${props.range.long}`;
+  let text = `Bandwidth used ${per} over ${props.range.long}: ${formatBytes(range.rxBytes)} downloaded and ${formatBytes(range.txBytes)} uploaded`;
+  if (busiest.value) {
+    text += `; busiest ${shortPeriodLabel(busiest.value, unit.value)} with ${formatBytes(busiest.value.rxBytes + busiest.value.txBytes)}`;
+  }
+  return text;
 });
 </script>
 
